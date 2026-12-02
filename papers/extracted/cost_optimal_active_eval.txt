@@ -1,0 +1,2275 @@
+arXiv:2506.07949v1  [cs.LG]  9 Jun 2025
+2025-6-13
+Cost-Optimal Active AI Model Evaluation
+Anastasios N. Angelopoulos1†*, Jacob Eisenstein2, Jonathan Berant3, Alekh Agarwal3 and Adam Fisch2*
+1University of California, Berkeley, 2Google DeepMind, 3Google Research, †Work done as an intern at GDM, *Equal contribution.
+The development lifecycle of generative AI systems requires continual evaluation, data acquisition,
+and annotation, which is costly in both resources and time. In practice, rapid iteration often makes
+it necessary to rely on synthetic annotation data because of the low cost, despite the potential for
+substantial bias. In this paper, we develop novel, cost-aware methods for actively balancing the use
+of a cheap, but often inaccurate, weak rater—such as a model-based autorater that is designed to
+automatically assess the quality of generated content—with a more expensive, but also more accurate,
+strong rater alternative such as a human. More specifically, the goal of our approach is to produce a low
+variance, unbiased estimate of the mean of the target "strong" rating, subject to some total annotation
+budget. Building on recent work in active and prediction-powered statistical inference, we derive a
+family of cost-optimal policies for allocating a given annotation budget between weak and strong raters
+so as to maximize statistical efficiency. Using synthetic and real-world data, we empirically characterize
+the conditions under which these policies yield improvements over prior methods. We find that,
+especially in tasks where there is high variability in the difficulty of examples, our policies can achieve
+the same estimation precision at a far lower total annotation budget than standard evaluation methods.
+1. Introduction
+Accurately and efficiently evaluating generative AI (GenAI) systems is a core technical challenge, both
+for model development and for reliable model deployment. In this paper, we introduce new statistical
+tools for active, cost-sensitive model evaluation. Specifically, we develop evaluation pipelines that
+dynamically collect and annotate data using a mix of weak and strong annotation options in a way
+that is aware of their relative costs and strengths. The core idea is to strategically balance inexpensive
+but potentially inaccurate annotations from a weak rater against more accurate, but also more costly,
+annotations from a more sophisticated strong rater alternative. The exact composition of the weak
+and strong raters is flexible; for example, the weak rater might be a small AI model or rule-based
+heuristic, while the strong rater might be a larger AI model, an AI model equipped with tools or larger
+inference-time reasoning capabilities, a human, or even an expert human. The cost of the evaluation
+might then be measured in compute, latency, or dollars. Active evaluation aims to minimize cost by
+selectively obtaining expensive annotations only when they are informative, relying on the cheaper
+option otherwise. All of the annotations are then combined using statistically principled, unbiased
+methods to yield reliable, yet more cost-effective, performance metrics.
+Combining different data sources to improve evaluation quality is not new: in particular, the use
+of cheap but biased metrics as control variates to improve statistical efficiency in model evaluation
+has been explored before from various perspectives [1; 2; 4; 5; 6; 13; 19; 25; 32]. Here, our main
+technical contribution is a theoretical framework for cost-optimal active evaluations—evaluation
+algorithms that strategically choose when to deploy the strong rater as opposed to the weak rater
+in order to minimize the final total cost of evaluation while remaining unbiased. Informally, these
+policies solve the following constrained optimization problem:
+maximize Accuracy of the evaluation,
+subject to Cost of the evaluation remaining below a budget 𝐵.
+© 2025 Google DeepMind. All rights reserved
+Cost-Optimal Active AI Model Evaluation
+The policies that solve this optimization problem, as we will see, depend both on (i) the relative costs
+of the raters, and (ii) the error of the weak rater with respect to the strong one.
+We derive these optimal policies via new technical extensions and combinations of modern techniques
+in statistics, namely, active statistical inference [32] and prediction-powered inference [1; 2; 33].
+Building on this foundation, we test and analyze empirical approximations to these optimal policies.
+Our experiments demonstrate promising results for implementing cost-optimal active evals in practice,
+although we also highlight important practical challenges that naturally arise due to "cold-start"
+issues, as well as imperfections of existing autorater models and their uncertainty estimates.
+Related work. Prediction-powered inference (PPI) [1; 2; 33] is the technique of combining a small
+number of trusted observations with predictions from a machine learning system for the purpose of
+statistical estimation. Its core statistical principles are closely related to control variate estimators [5;
+23] as well as semi-parametric inference with missing data [7; 24; 27]. Recently, a body of work has
+explored applying PPI to the evaluation of GenAI systems, where human annotations are combined
+with "autorater" outputs [4; 6; 12; 13; 25]; though it has also been noted that the sample efficiency
+gained is limited when the autorater is not sufficiently accurate [11; 26]. A natural extension of PPI is
+to actively select a fixed number of examples on which to obtain trusted observations, while deferring
+the remaining examples to the autorater [16; 32]. Roughly speaking, these approaches sample human
+annotations with probability proportional to the uncertainty of the autorater. However, they work only
+inarestrictedsettinginwhichtheratioofexpensivetocheapratings,𝑛/𝑁,isfixedinadvance, andthen
+pick the optimal policy subject to that constraint. No guidance is given as to what this ratio should be
+basedontherelativecostsoftheratings, orevenwhatthetotalnumberofexamples 𝑁 shouldbe.
+Contributions. Our work extends this literature both theoretically and empirically. Our core the-
+oretical contribution is the derivation of error-minimizing sampling rules under cost constraints. That
+is, previous methods have a fixed ratio 𝑛/𝑁 and a policy that maximizes accuracy under that fixed
+ratio, while our policy maximizes accuracy subject to a cost constraint by optimizing everything
+including the ratio 𝑛/𝑁. We derive two forms of optimal policies: (i) the best fixed sampling rate
+(Proposition 1), and (ii) the best active sampling rule that depends on covariates (Proposition 2). One
+additional novelty of our work is that it improves upon the policy proposed by Zrnic and Candès [32]
+by accounting for the constraint that the policy must lie in [0, 1] for all values of 𝑥. Finally, Appendix B
+includes further theoretical innovations, such as an extension to convex M-estimators and an optimal
+method for selecting the covariate 𝑥 (as opposed to the label, as considered in the prior work).
+On the empirical end, we extend the scope of the standard PPI framework to heterogeneous model
+evaluation settings involving two distinct rating sources, each with a different cost-performance profile.
+Thisgoesbeyondthetypical"human-vs-LLM"scenariodescribedabove, andencompassesanysituation
+where less expensive, less accurate ratings are combined with more expensive, more accurate ones,
+even if both sources are automated (e.g., smaller vs. larger models or more vs. less inference-time rea-
+soning). In Sections 3 and 4, we present an extensive empirical investigation into the conditions under
+which these new sampling rules prove beneficial over classical estimation. Specifically, we identify that
+the success of our framework is determined by: (a) the overall error of the weak rater, (b) the overall
+variance of the target strong rater, and (c) the heteroskedasticity of the weak rater’s errors.
+2. Cost-optimal annotation policies
+We now describe our methods for constructing active, cost-optimal evals. The methods rely on
+one critical ingredient: an annotation policy 𝜋. The job of the annotation policy is to look at the
+input and decide whether it should be labeled by the expensive rater. The theory in this section
+derives the optimal policies under different restrictions on the policy space. These policies are oracle
+2
+Cost-Optimal Active AI Model Evaluation
+policies—they depend on properties of the data distribution, some of which are impossible to know
+in advance. The point of this section is to tell us what policies we should be targeting, not how to
+find them; later, we will explore how to estimate them in practice.
+2.1. Basic notation
+We observe inputs 𝑋 ∼ 𝑃𝑋 from some space X and distribution 𝑃𝑋: in the setting of LLMs, we think of
+the input 𝑋 as containing the prompt as well as the response from one or multiple LLMs. Our goal is
+to approximate an expensive rating signal ℎ(𝑋)∈ ℝ, such as a preference label from a human or a
+large AI model, with a cheap automated evaluator 𝑔(𝑋)∈ ℝ; for notational convenience we introduce
+𝐻 ≜ ℎ(𝑋) and 𝐺 ≜ 𝑔(𝑋). In our setup, querying ℎ costs 𝑐ℎ, and querying 𝑔 costs 𝑐𝑔, where 𝑐𝑔 < 𝑐ℎ. We
+seek to query ℎ only when it is “worth the cost”.
+We consider a sequential setting: for every 𝑡 ∈ ℕ, we observe 𝑋𝑡 drawn i.i.d. from the distribution 𝑃𝑋
+and 𝐺𝑡 ∼ 𝑃𝐺|𝑋. Upon observing 𝑋𝑡, we then have the option of also querying 𝐻𝑡 ∼ 𝑃𝐻|𝑋. Our objective
+is to estimate 𝜃∗ = 𝔼[𝐻], the mean target rating. To this end, we develop estimators that efficiently
+sample only the data points for which 𝐻𝑡 is needed, and stop sampling after a certain budget is
+exhausted. Define the binary random variable 𝜉𝑡 ∼ Bern(𝜋𝑡(𝑋𝑡)), which is the indicator of whether
+we sampled 𝐻𝑡; it takes on the value 1 with probability 𝜋𝑡(𝑋𝑡), and we have the freedom to choose
+the annotation policy 𝜋𝑡 based on the previous data we have seen so far. We estimate 𝜃∗ with the
+following unbiased estimator, defined for all 𝑇 ∈ ℕ:
+ˆ𝜃𝑇 = 1 𝑇
+𝑇∑︁
+𝑡=1
+Δ𝑡 where Δ𝑡 = 𝐺𝑡 +(𝐻𝑡 −𝐺𝑡) 𝜉𝑡 𝜋𝑡(𝑋𝑡). (1)
+Here 𝜋𝑡 ∈ Π for some policy class Π. If Π is left unspecified, it should be assumed that 𝜋𝑡 can be any
+function with range (0, 1]. This is the sequential active inference estimator from Zrnic and Candès
+[32]: the difference here will be in how we set𝜋𝑡 to balance the different labeling costs. In general, the
+annotation policy𝜋𝑡 is allowed to change arbitrarily online as a function of past data, as is the predictor
+𝑔. The estimator is written in a sequential form, wherein the data points arrive one-by-one and we
+have the option of queryingℎper-data-point. For simplicity, here we will focus on the setting where the
+parameters of 𝜋 and 𝑔 remain fixed throughout and are not updated online, or as if we are updating
+in batches; however our results will also hold asymptotically when 𝜋 and 𝑔 are updated online and
+converge. To this end, we use the notation ˆ𝜃𝜋 𝑇 to denote the estimator in (1) with a fixed policy 𝜋, i.e.,
+where 𝜋𝑡 = 𝜋, ∀𝑡 ∈𝑇. To calculate the cost and error of our estimator, we additionally define:
+Error𝑇(𝜋)≜ 𝔼
+[(
+ˆ𝜃𝜋 𝑇 −𝜃∗
+) 2]
+= 1 𝑇 ( Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼 [ (𝐻−𝐺)2 1 𝜋(𝑋) ]) (2)
+and
+Cost𝑇(𝜋)≜𝑇(𝑐ℎ𝔼 [𝜋(𝑋)]+𝑐𝑔).
+These functions describe the mean squared error and expected cost of the estimator with annotation
+policy 𝜋 as a function of time, and our goal will be to minimize one subject to a constraint on the
+other. When we refer to a budget on the cost, it will be denoted as 𝐵. Furthermore, we note that, for
+convenience, the cost-optimized policies that we present in the remainder of this section will relax the
+constraint that the stopping time 𝑇 stop at which Cost𝑇 stop (𝜋) is just under budget must be an integer,
+though this does not have a significant effect on the optimization for large enough budgets 𝐵 where
+𝑇 stop ≫ 1. Some additional treatment for this restriction is included in Appendix B.
+3
+Cost-Optimal Active AI Model Evaluation
+2.2. Optimal random annotation
+Thesimplestannotationpolicydoesnotdependon 𝑋, andsimplyqueries 𝐻 withsomefixedprobability,
+which we denote as 𝜋(𝑥) = 𝑝 for a sampling rate 𝑝 ∈ ℝ and all 𝑥 ∈X. In other words, we let
+𝜋 ∈ Πrandom = {𝑥 ↦→ 𝑝 : 𝑝 ∈(0, 1]}. When 𝑝 is too large, the cost of the estimator is too high; when
+𝑝 is too small, the error blows up. Our job is to choose the optimal balance, and the next proposition
+showsithasasimple, explicitformthatdependsbothonthecostratio 𝑐𝑔/𝑐ℎ andhowthemeansquared
+error of 𝐺 relative to 𝐻, that is MSE(𝐻,𝐺) = 𝔼[(𝐻−𝐺)2], compares to the variance of 𝐻.
+Proposition 1. Let (𝑋1,𝐺1,𝐻1),...,(𝑋𝑇,𝐺𝑇,𝐻𝑇), 𝑇 ∈ ℕ, be an i.i.d. sequence of real-valued random
+variables with joint distribution 𝑃, and define Error, Cost, and Πrandom as above. Assume that ℙ(𝐺1 =
+𝐻1) < 1 and that 𝑐ℎ > 𝑐𝑔 > 0, and define the optimization problem
+minimize
+𝜋∈Πrandom, 𝑇 stop ∈ℝ>0
+Error𝑇 stop (𝜋) subject to Cost𝑇 stop (𝜋)≤ 𝐵. (3)
+Then the solution to Problem (3) for all 𝑥 ∈X is
+𝜋random (𝑥) =
+
+
+√︃
+𝑐𝑔
+𝑐ℎ
+𝔼[(𝐻−𝐺) 2 ]
+Var(𝐻)−𝔼[(𝐻−𝐺) 2 ] if 𝔼[(𝐻−𝐺)2] < 𝑐ℎ 𝑐ℎ+𝑐𝑔 Var(𝐻)
+1 otherwise.
+(4)
+We can make a few observations about 𝜋random. First, if the mean squared error of the weak rater
+𝐺 is greater than the variance of 𝐻 (or more precisely, more than a 𝑐ℎ/(𝑐ℎ +𝑐𝑔) fraction of the variance
+of 𝐻), then it is not helpful—and we should simply choose to query 𝐻 all the time. If MSE(𝐻,𝐺) is
+sufficiently low, however, then the rate at which we sample 𝐻 varies inversely with both the ratio
+of Var(𝐻) to MSE(𝐻,𝐺) and the ratio of the cost of 𝐻 to the cost of 𝐺. This makes intuitive sense: if
+the target label 𝐻 is high variance but our "weak" rater 𝐺 is in fact a fairly "strong" rater (in that it
+produces similar ratings to those of 𝐻), then we should primarily exploit 𝐺’s low cost, high-quality
+predictions, while sampling 𝐻 at just a low rate to correct for any minor bias that arises.
+2.3. Optimal active annotation
+Next, we study policies that are allowed to depend on 𝑋; that is, they can elect to query 𝐻 with
+some probability that depends on 𝑋. This strategy can greatly improve statistical power when the
+error distribution is heteroskedastic in 𝑋; for example, when some prompts are much harder than
+others. In this setting, it makes sense for 𝜋 to depend on 𝑋, and to ask for advanced rating help
+more often when 𝐺 is likely to be wrong. Towards that end, we define our annotation policy class
+to be 𝜋 ∈ Π = {𝑥 ↦→ 𝑓(𝑥) : 𝑓(𝑥)∈(0, 1]; ∀𝑥 ∈X}, which is the set of annotation policies placing a
+strictly positive amount of sampling mass on each query. As the next proposition shows, the optimal
+policy will depend on the uncertainty of the weak rater, 𝑢(𝑥)≜ 𝔼[(𝐻−𝐺)2 | 𝑋 = 𝑥], expressed as the
+expected mean squared conditional error given 𝑋 = 𝑥. For notational convenience, we also define the
+random variable 𝑈 ≜ 𝑢(𝑋).
+Proposition 2. In the same setting as Proposition 1, define Π as above, let X be discrete, and additionally
+define the optimization problem
+minimize
+𝜋∈Π, 𝑇 stop ∈ℝ>0
+Error𝑇 stop (𝜋) subject to Cost𝑇 stop (𝜋)≤ 𝐵. (5)
+Define the scaled and clipped policy, 𝜋clip, as:
+𝜋clip (𝑥; 𝜏) = min
+(
+𝛾∗(𝜏) √︁ 𝑢(𝑥), 1 ) = { 𝛾∗(𝜏) √︁ 𝑢(𝑥) if √︁ 𝑢(𝑥)≤ 𝜏
+1 otherwise,
+4
+Cost-Optimal Active AI Model Evaluation
+where 𝑐ℎ > 𝑐𝑔 > 0 and 𝛾∗(𝜏)∈ (0, 1 𝜏 ] is defined as
+𝛾∗(𝜏) = min
+(√︄
+𝑐𝑔/𝑐ℎ + ℙ ( 𝑈 > 𝜏2) (Var(𝐻)− 𝔼[𝑈1 { 𝑈 ≤ 𝜏2} ]) + , 1 𝜏 ) .
+Then the solution to Problem (5) is 𝜋active (𝑥) = 𝜋clip (𝑥; 𝜏∗), where 𝜏∗ > 0 is the solution to
+𝜏∗ = argmin
+𝜏∈ℝ>0
+(
+𝑐ℎ𝔼[𝜋clip (𝑥; 𝜏)]+𝑐𝑔
+) ( Var(𝐻)+ 𝔼 [ 𝑈 ( 𝜋clip (𝑥; 𝜏)−1 − 1 )]) .
+Remark 3. The final optimization problem presented for the clipping threshold 𝜏∗ is non-convex and
+has no analytical solution. However, because it is a 1-dimensional optimization problem, we can coarsely
+discretize and optimize 𝜏 via simple grid search.
+On a technical level, the solution in Proposition 2 has a similar form to the active sequential estimator
+proposed in Zrnic and Candès [32], but with an optimized proportionality constant, as well as
+additional clipping to rigorously account for the constraints on 𝜋(𝑥)∈(0, 1]. The latter point is
+particularly important, as it is not accounted for in prior work. In contrast to the fixed, prespecified
+ratio prescribed by prior work, in Appendix B.7 we show how the cost-optimal target ratio of expensive
+to cheap ratings can be as extreme as 0 or 1, depending on the cost ratio of 𝐺 to 𝐻.
+While the form of 𝜋active is more complex than that of 𝜋random, it still admits a fairly straightforward
+interpretation: for some confidence threshold 𝜏∗ below which the conditional mean squared error of
+𝐺 over all confident data points with
+√︁
+𝑢(𝑥)≤ 𝜏∗ is sufficiently low, we sample proportional to √︁ 𝑢(𝑥).
+On the remaining highly uncertain examples where
+√︁
+𝑢(𝑥) > 𝜏∗, we always use 𝐻, and ignore 𝐺. The
+exact threshold 𝜏∗ depends on the distributions of 𝐻 and 𝐺, and their cost-ratio.
+Proposition 2 is also a direct generalization of Proposition 1. When 𝑋 is independent of (𝐻−𝐺)2 so
+that 𝑢(𝑥) = 𝔼[(𝐻−𝐺)2]∀𝑥 ∈X, we see that 𝜋active reduces to 𝜋random:
+𝛾∗(𝜏∗) √︁ 𝑢(𝑥)
+|          {z          }
+optimal active
+=
+√︄
+𝑐𝑔
+𝑐ℎ
+𝔼[(𝐻−𝐺)2 | 𝑋 = 𝑥]
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] =
+√︄
+𝑐𝑔
+𝑐ℎ
+𝔼[(𝐻−𝐺)2]
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]
+|                               {z                               }
+optimal random
+.
+The intuitive conclusion is that active querying can help if the conditional squared error of 𝑈 has
+significant variance to it (i.e., there exist some regions of X where 𝐺 has a much higher level of
+agreement with 𝐻 than on other regions of X, such as on easy vs. hard examples). This can be
+contrasted with the optimal random policy, 𝜋random, from (4): there we sample at a fixed rate for each
+𝑋, where that rate depends only on 𝐺’s average error with respect to 𝐻 across all types of inputs.
+Takeaways: Cost-optimal annotation policies
+We characterize two types policies for sampling the expensive rating 𝐻 given a budget 𝐵:
+𝜋random chooses the optimal fixed probability 𝑝∗∈(0, 1], while 𝜋active defines an optimal input
+conditional probability 𝜋active (𝑥) ∈ (0, 1]. Both navigate the following trade-off: reducing
+𝔼[𝜋(𝑋)] increases the total number of 𝑋 samples we can afford to rate at all, but not querying
+𝐻 when 𝐺 is inaccurate increases variance. Finally, both policies converge to the baseline
+estimator (i.e., 𝜋base (𝑥) = 1) when the error of 𝐺 is too high relative to the variance of 𝐻.
+5
+Cost-Optimal Active AI Model Evaluation
+3. Comparing cost-optimal annotation policies in simulated settings
+The estimation error of the optimal policies presented in Section 2 depends on the distributions of
+the expensive target label 𝐻, the cheap estimated label 𝐺, and the cost-ratio 𝑐𝑔/𝑐ℎ for querying 𝐺
+versus 𝐻. To build a clearer understanding of how these variables influence the performance of our
+proposed policies, we now conduct a series of carefully controlled experiments on simulated data.
+Note that since all of the key distributional quantities (i.e., Var(𝐻), MSE(𝐻,𝐺), etc) are known in
+the synthetic settings we consider in this section, we are also able to compute 𝜋active and 𝜋random
+exactly—as opposed to the more difficult real-world data settings we will tackle in Section 4.
+3.1. Metrics
+To measure the relative performance of annotation policy𝜋1 vs𝜋2, we compute theratioof their errors
+at 𝑇 stop 𝑖 . Once again relaxing the restriction that 𝑇 stop 𝑖 ∈ ℕ, we compute a budget-free approximation
+based on the expression for Error𝑇 stop 𝑖 (𝜋), where 𝑇 stop 𝑖 = 𝐵/(𝑐ℎ𝔼[𝜋𝑖(𝑋)]+𝑐𝑔):
+ErrorRatio(𝜋1,𝜋2)≜
+(
+𝑐ℎ𝔼[𝜋1 (𝑋)]+𝑐𝑔
+) ( Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼 [ (𝐻−𝐺)2 1 𝜋1 (𝑋) ])
+(
+𝑐ℎ𝔼[𝜋2 (𝑋)]+𝑐𝑔
+) ( Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼 [ (𝐻−𝐺)2 1 𝜋2 (𝑋) ]) .
+Note that while ErrorRatio(𝜋1,𝜋2) does not depend on the budget, it does implicitly depend on 𝑃𝑋 as
+well as 𝑃𝐻|𝑋 and 𝑃𝐺|𝑋. We will focus on ErrorRatio(𝜋active,𝜋base), the error ratio of the active estimator
+to the baseline estimator which only uses 𝐻, as well as ErrorRatio(𝜋active,𝜋random), which compares
+the active estimator to the estimator that doe not depend on 𝑋. Note that for ErrorRatio(·,𝜋base), we
+disregard 𝑐𝑔 for 𝜋base, and replace the denominator with 𝑐ℎVar(𝐻).
+3.2. Gaussian data
+We construct an experiment where we change Var(𝐻), MSE(𝐻,𝐺), and Var(𝑈) independently (recall
+that we introduce 𝑈 ≜ 𝑢(𝑋) = 𝔼[(𝐻 −𝐺)2 | 𝑋] in Section 2.3). First, we draw 𝐻 ∼N(0,𝜈) from
+a normal distribution with variance 𝜈. We then draw 𝑈 from a gamma distribution with mean 𝜇
+and variance 𝜂 so that 𝔼[𝑈] = MSE(𝐻,𝐺) = 𝜇, and Var(𝑈) = 𝜂. This can be satisfied by sampling
+𝑈 ∼ Gamma ( 𝜇2/𝜂,𝜂/𝜇 ). Finally, we set 𝐺 = 𝐻+ √ 𝑈.
+Results are shown in the top row of Figure 1. The left panel illustrates the error ratio of 𝜋active to
+𝜋base as a function of MSE(𝐻,𝐺), while keeping Var(𝑈) fixed at 0.5. Each line plots results for a
+different level of Var(𝐻). As expected, the error of 𝜋active increases with the MSE(𝐻,𝐺), with the rate
+of increase significantly influenced by Var(𝐻). When MSE(𝐻,𝐺) is large relative to Var(𝐻), 𝜋active
+provides no benefit over 𝜋base. The middle panel plots the error ratio of 𝜋active to 𝜋random while varying
+Var(𝑈) for a fixed MSE(𝐻,𝐺). For small values of Var(𝑈), the conditional error in 𝐺 is nearly the same
+everywhere, and there is no benefit to using 𝜋active over 𝜋random. Larger values of Var(𝑈), however,
+lead to a large performance advantage for 𝜋active. Finally, the right panel plots the error ratio of 𝜋active
+to 𝜋base while keeping MSE(𝐻,𝐺) and Var(𝑈) fixed, but varying the cost-ratio 𝑐𝑔/𝑐ℎ. As expected,
+𝜋active is most effective when 𝑐𝑔 ≪ 𝑐ℎ.
+3.3. Bernoulli data
+While the Gaussian setting above is informative, in many typical situations 𝐻 is bounded, such as
+when 𝐻 is a binary, Bernoulli rating for win-rate or accuracy estimation. This creates a more difficult
+setting for 𝜋active, since both Var(𝐻) and Var(𝑈) are upper-bounded by 0.25 for Bernoulli 𝐻. In fact, in
+binary settings, MSE(𝐻,𝐺) and Var(𝑈) are in tension: the more accurate 𝐺 is, the lower the variance
+of its errors, and 𝜋active will be limited in terms of any relative benefit it can provide over 𝜋random.
+The same is also true for when 𝐺 is uniformly inaccurate. To better analyze this kind of setting, we
+6
+Cost-Optimal Active AI Model Evaluation
+0.0 0.5 1.0 1.5 2.0
+MSE(H, G)
+0.00
+0.25
+0.50
+0.75
+1.00ErrorRatio( active, base)
+ Var(U) = 0.5, cg/ch = 10 2
+0.0 0.5 1.0 1.5 2.0
+Var(U)
+0.4
+0.6
+0.8
+1.0ErrorRatio( active, random)
+ MSE(H, G) = 0.5, cg/ch = 10 2 
+10 3
+ 10 2
+ 10 1
+ 100
+Cost Ratio (cg/ch)
+0.5
+1.0
+1.5ErrorRatio( active, base)
+ MSE(H, G) = Var(U) = 0.5
+Var(H)
+0.5
+1.0
+1.5
+2.0
+0.00 0.05 0.10 0.15 0.20 0.25
+Var(U)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0ErrorRatio( active, base)
+MSE(H, G) = 0.1, cg/ch = 10 2 
+0.00 0.05 0.10 0.15 0.20 0.25
+Var(U)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0ErrorRatio( active, base)
+MSE(H, G) = 0.2, cg/ch = 10 2 
+0.00 0.05 0.10 0.15 0.20 0.25
+Var(U)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0ErrorRatio( active, base)
+MSE(H, G) = 0.3, cg/ch = 10 2 
+Var(H)
+0.1
+0.15
+0.2
+0.25
+Figure 1 | Top: Results on the Gaussian data (§3.2) while varying MSE(𝐻,𝐺), Var(𝑈), and 𝑐𝑔/𝑐ℎ.
+Bottom: Results on the bounded Bernoulli data (§3.3) while varying MSE(𝐻,𝐺) and Var(𝑈). Each
+line plots a different value of Var(𝐻), where we choose values that are representative of low, medium,
+or high variance settings compared to MSE(𝐻,𝐺). In the Bernoulli setting (bottom), MSE(𝐻,𝐺) is
+equivalent to the error rate of 𝐺, and Var(𝑈) can be at most MSE(𝐻,𝐺)(1 − MSE(𝐻,𝐺)).
+construct a controlled dataset similar to the previous one, but for binary 𝐻. First, we draw 𝐻 from
+a Bernoulli distribution with variance 𝜈, which is satisfied by 𝐻 ∼ Bern(0.5 +
+√
+0.25 −𝜈). Next, we
+draw 𝑈 from a Beta distribution with mean 𝜇 and variance 𝜂, where 𝜂 ≤ 𝜇(1 −𝜇), which is satified by
+𝑈 ∼ Beta(𝜅𝜇,𝜅(1 −𝜇)) for 𝜅 = 𝜇(1−𝜇) 𝜂 − 1. Finally, we flip 𝐻 with probability 𝑈 to get the prediction 𝐺
+(i.e., 𝐺 is also Bernoulli with MSE(𝐻,𝐺) = 𝜇).
+Results are shown in the bottom row of Figure 1 for 𝜋active vs 𝜋base (see Appendix D for 𝜋active vs.
+𝜋random). As in the Gaussian setting, the error ratio of 𝜋active to 𝜋base improves dramatically with
+larger Var(𝑈). Note that the active and random estimator are the same when Var(𝑈) = 0 . For
+larger MSE(𝐻,𝐺), Var(𝑈) must also be increasingly large for 𝜋active to improve significantly over 𝜋base.
+Indeed, on the right-hand side of the bottom row of Figure 1 where MSE(𝐻,𝐺) > Var(𝐻), we can see
+that 𝜋random provides no benefits over 𝜋base; that is, ErrorRatio(𝜋random,𝜋base) = 1 when Var(𝑈) = 0,
+which corresponds to the fixed-rate sampling policy as noted earlier. When Var(𝑈)≫ 0, however,
+𝜋active can obtain substantially lower estimation error than 𝜋base. Still, unlike the earlier Gaussian
+data, the best active error ratio in this setting is bounded from below by MSE(𝐻,𝐺), and is achieved
+when 𝑈 has maximum variance (which is also bounded).
+Takeaways: Performance characteristics of cost-optimal annotation policies
+In general, the following properties hold for active annotation versus standard annotation
+(similar findings for random): (i) as the error of𝐺, MSE(𝐻,𝐺), increases, the benefit decreases;
+(ii) as the variance of the conditional squared-error of 𝐺, Var(𝑈), increases, the benefit
+increases; and (iii) as the cost ratio, 𝑐𝑔/𝑐ℎ, of 𝐺 relative to 𝐻 increases, the benefit decreases.
+4. Estimating optimal policies on real data
+The theoretical results in Section 2 derive optimal annotation policies under the assumption that the
+key distributional parameters governing the relationship between the expensive rater (𝐻) and the
+cheap rater (𝐺) are known. In reality, these parameters — namely Var(𝐻), MSE(𝐻,𝐺) = 𝔼[(𝐻−𝐺)2],
+and 𝑈 = 𝔼[(𝐻 −𝐺)2 | 𝑋] — must be estimated (imperfectly). Furthermore, the optimal threshold
+7
+Cost-Optimal Active AI Model Evaluation
+𝜏∗ and scaling factor 𝛾(𝜏∗) for the active policy 𝜋active in Proposition 2 also depend on conditional
+versions of these unknown quantities (e.g., the conditional MSE, 𝔼[(𝐻−𝐺)2 | 𝑈 ≤ 𝜏]).
+Some of these estimates can be derived automatically from the model itself, for example if 𝑔(𝑥)∈[0, 1]
+is a binary classifier, we may choose 𝑢(𝑥) = 𝑔(𝑥)(1 −𝑔(𝑥)), which is equal to 𝔼[(𝐻−𝑔(𝑥))2 | 𝑋 = 𝑥]
+when 𝑔(𝑥) = ℙ(𝐻 = 1 | 𝑋 = 𝑥). Alternatively, 𝑢(𝑥) can be an entirely separate prediction, such as by
+asking an LLM directly for its confidence [20; 29]. For the parameters Var(𝐻), MSE(𝐻,𝐺), 𝛾(𝜏∗), and
+𝜏∗, we explore estimating them using the following approaches:
+Policy transfer from related datasets (A1). In this approach, we transfer all parameters necessary
+for 𝜋 from a separate, but related, dataset. Specifically, in Section 4.2, we use data from the Chatbot
+Arena dataset [31; 8] to estimate the win-rate of GPT-4 over Claude 2.1, but transfer the parameters
+for 𝜋random and 𝜋active from a separate set of comparisons between different available models. See
+Section 4.2 for details. We also calibrate 𝐺 using Platt scaling [21] on the transfer dataset.
+Policy burn-in on the first 𝑛𝑏 examples (A2). When a suitable transfer dataset is not available as
+in A1, we can take a hybrid approach where we start by sampling 𝐻 for the first 𝑛b = 200 examples
+with probability 1, and then use them to estimate the parameters necessary for 𝜋active and 𝜋random.
+We also calibrate 𝐺 using Platt scaling on these 𝑛𝑏 examples. As a fair comparison to the baseline
+method of only using 𝐻, we also allow these 𝑛𝑏 samples to be used as additional data for estimating
+𝜃 = 𝔼[𝐻]. Specifically, we use the (estimated) inverse-variance-weighted average of the annotation
+policy 𝜋’s estimate, ˆ𝜃𝜋 𝑇, and the classical estimate on the burn-in data, ˆ𝜃𝑛𝑏 = 1 𝑛𝑏 ˝𝑛𝑏 𝑖=1 𝐻𝑖,
+ˆ𝜃𝜋 𝑇 stop+𝑛𝑏 = ˆVar(ˆ𝜃𝜋 𝑇 stop ) ˆVar( ˆ𝜃𝑛𝑏)+ ˆVar(ˆ𝜃𝜋 𝑇 stop ) ˆ𝜃𝑛𝑏 + ˆVar( ˆ𝜃𝑛𝑏) ˆVar( ˆ𝜃𝑛𝑏)+ ˆVar( ˆ𝜃𝜋 𝑇 stop ) ˆ𝜃𝜋 𝑇 stop ,
+where ˆVar(·) is also estimated on the burn-in data. Note that ˆ𝜃𝑇 stop+𝑛𝑏 is still unbiased.
+To get a sense of how close to optimal the estimated policies are, we also compute an Oracle: 𝜋active
+with parameters computed using the whole dataset, and 𝑢(𝑥) taken directly as |ℎ(𝑥)−𝑔(𝑥)|2.
+4.1. Metrics
+We compare the baseline method 𝜋base of always sampling 𝐻 with the random policy 𝜋random and the
+active policy 𝜋active. For each policy, we compute the mean squared error, 𝔼[( ˆ𝜃𝜋 𝑇 −𝜃∗)2], for a range
+of budgets 𝐵 (𝑐ℎ is normalized to be one "cost unit"), with 95% bootstrap CIs shown over 2𝑘 trials.
+We then compute the mean effective budget, which we define as the budget 𝐵′ required for 𝜋base
+to achieve the same MSE as the given policy 𝜋 at a budget 𝐵. If 𝜋 is more cost-effective than 𝜋base,
+then 𝐵′ will be larger than 𝐵 (higher is better). Finally, we also compute the mean cost savings for a
+given mean-squared error, which we define as the budget deficit relative to 𝜋base required to achieve
+that target error (higher is better). By definition, we have that the mean effective budget for 𝜋base is
+the line 𝑦 = 𝑥 (since 𝐵′ = 𝐵 always), while the cost savings for 𝜋base is 0.
+4.2. Datasets
+We report experimental results on four datasets, which span a diverse range of weak and strong raters
+𝐺 and 𝐻 and distributional characteristics. For each task, we calculate the target metric 𝜃∗ = 𝔼[𝐻]
+using the full dataset. For simplicity we assume that the total number of data points 𝑋𝑡 is at least
+⌈𝐵/𝑐𝑔⌉, and sample with replacement from the original dataset until this condition is met. We leave
+treatment of finite datasets where 𝑇 stop ≤ 𝑇 max (and the constraint is active) to future work. See
+Appendix D for results on two additional datasets, ImageNet [10] and Seahorse [9].
+Chatbot Arena. The Chatbot Arena dataset [31; 8] evaluates LLMs via pairwise comparisons (i.e.,
+eliciting preferences for response A vs. B from two models for the same query). Among the 64 models
+8
+Cost-Optimal Active AI Model Evaluation
+0 100 200 300 400 500
+Budget
+0
+1
+2
+3
+4
+5Squared Error
+×10 3
+0 100 200 300 400 500
+Budget
+0
+100
+200
+300
+400
+500
+600
+700
+800Mean Effective Budget
+0 1 2 3 4 5
+Mean Squared Error ×10 3
+0
+100
+200
+300
+400
+500
+600
+700Mean Cost Savings
+Baseline
+Random
+Active
+Oracle
+GPT-4 vs. Claude 2.1 (overall): Transfer
+0 100 200 300 400 500
+Budget
+0
+1
+2
+3
+4
+5Squared Error
+×10 3
+0 100 200 300 400 500
+Budget
+0
+200
+400
+600
+800Mean Effective Budget
+0 1 2 3 4 5
+Mean Squared Error ×10 3
+0
+100
+200
+300
+400
+500
+600Mean Cost Savings
+Baseline
+Random
+Active
+Oracle
+GPT-4 vs. Claude 2.1 (easy + hard): Transfer
+Figure 2 | Results for estimating the win-rate of GPT-4 vs. Claude-2.1 on the Chatbot Arena dataset
+when using policy transfer (see approach A1 in Section 4). Both 𝜋random and 𝜋active substantially
+improve estimation quality over 𝜋base for a given budget. Consistent with our theory, 𝜋active’s perfor-
+mance benefits are substantially magnified on the heterogenous easy/hard split (bottom row).
+present in the 57𝑘 total comparisons in the dataset, we focus on estimating the win-rate of GPT-4
+(specifically, the 11/06 preview model) versus Claude 2.1—as they are both strong models, and also
+have the most pairwise comparisons in the dataset (1073 total), which allows us to get a reliable
+estimate of 𝜃∗. We model 𝐻 via the majority preference from 10 Gemini 1.5 Flash [14] evaluations
+(5 samples each comparing A vs. B and B vs. A to mitigate position bias). 𝐺 is the win probability
+predicted by a Gemma-3 4B model [15] which has been fine-tuned on the other model comparisons
+from the dataset to predict the Gemini labels. 𝑈 is computed as 𝐺(1 −𝐺).
+Chatbot Arena (estimated easy/hard split). In an effort to include a dataset with more (identifiable)
+heteroskedasticy, we also include a filtered version of the GPT-4 versus Claude 2.1 task described above,
+where we construct a dataset slice containing only the examples corresponding to the bottom 25%
+and top 25% of Gemma’s uncertainty estimates (we use 𝑈 as the metric). While partly manipulated,
+this scenario is designed to test for potential gains from actively choosing when to query the expensive
+rater, as per the intuition from Section 3, where it was shown how higher Var(𝑈) benefits active
+policies (though note this may not be true if the estimated 𝑈 is inaccurate).
+AQA. Attributed Question Answering (AQA) [3] assesses if a QA system’s answer is both correct and
+supported by the text of a document provided as evidence for it (also by the QA system). We evaluate
+the highest-scoring "retrieve-and-read" system from the dataset. 𝐻 is a binary human label that is
+1 if the answer is both correct and attributable, and 0 otherwise. 𝐺 is the probability predicted by
+an 11B parameter T5 model [22] that the answer is attributable. The T5 model is finetuned on a
+collection of natural language entailment tasks [18]. 𝑈 is computed as 𝐺(1 −𝐺).
+9
+Cost-Optimal Active AI Model Evaluation
+0 100 200 300 400 500
+Budget
+0
+1
+2
+3
+4
+5
+6
+7
+8Squared Error
+×10 4
+0 100 200 300 400 500
+Budget
+0
+100
+200
+300
+400
+500
+600
+700
+800Mean Effective Budget
+2 3 4 5 6 7 8
+Mean Squared Error ×10 4
+0
+100
+200
+300
+400
+500
+600Mean Cost Savings
+Baseline
+Random
+Active
+Oracle
+GPT-4 vs. Claude 2.1 (overall): Burn-in
+0 100 200 300 400 500
+Budget
+0
+1
+2
+3
+4
+5
+6
+7
+8Squared Error
+×10 4
+0 100 200 300 400 500
+Budget
+0
+200
+400
+600
+800Mean Effective Budget
+2 4 6 8
+Mean Squared Error ×10 4
+0
+100
+200
+300
+400
+500
+600Mean Cost Savings
+Baseline
+Random
+Active
+Oracle
+GPT-4 vs. Claude 2.1 (easy + hard): Burn-in
+0 100 200 300 400 500
+Budget
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Squared Error
+×10 3
+0 100 200 300 400 500
+Budget
+0
+100
+200
+300
+400
+500
+600
+700
+800Mean Effective Budget
+0.2 0.4 0.6 0.8 1.0
+Mean Squared Error ×10 3
+0
+100
+200
+300
+400
+500
+600Mean Cost Savings
+Baseline
+Random
+Active
+Oracle
+AQA: Burn-in
+Figure 3 | Results on Chatbot Arena and AQA using 200 examples as a burn-in to estimate policy
+parameters, and then switching to the initialized annotation policy thereafter (see approach A2 in
+Section 4; note that budgets 𝐵 on the x-axis reflect the “additional” budget used after the burn-in
+examples). Whiletheabsolutedifferencesinsquarederrorsfortheestimatedmeansaresmallerthanin
+thetransfersettinginFigure2,both𝜋random and𝜋active stillachieveconsistentimprovementsover𝜋base.
+4.3. Results
+Figure 2 shows results for the Chatbot Arena datasets using the transfer approach (A1), while Figure 3
+showsresultsforalldatasetsusingtheburn-inapproach(A2).1 Asexpected, theabsoluteimprovement
+for both 𝜋active over 𝜋random and 𝜋random over 𝜋base is greatest in the transfer setting in Figure 2, where
+the parameters of 𝜋random and 𝜋active can be approximated in advance. In particular, to achieve a
+root mean-squared error (RMSE) of 0.05, 𝜋active requires only ≈ 40% of the budget required by
+𝜋base in the overall setting of Chatbot Arena, and only ≈ 50% of the budget in the easy/hard setting.
+These cost savings become even more pronounced the more precise (i.e., lower MSE) estimates are
+required to be. In Figure 3, where the first 𝑛𝑏 = 200 examples are fully labeled in order to estimate
+the parameters of 𝜋random and 𝜋active, the absolute difference in MSE is smaller for 𝜋random and 𝜋𝑎𝑐𝑡𝑖𝑣𝑒
+over 𝜋base, though the subsequent cost savings over 𝜋base for achieving lower and lower MSE (that is,
+past the MSE of the initial 𝑛𝑏 sample estimate) are consistent.
+1We also apply power tuning [2] after all samples are collected. See Appendix B.2 for details.
+10
+Cost-Optimal Active AI Model Evaluation
+That said, while the annotation policies 𝜋random and 𝜋active help achieve more accurate estimates of
+𝔼[𝐻] overall, the results in Figure 2 and Figure 3 also show that the extent of the improvement in
+estimation accuracy varies per dataset (see also the additional results in Appendix D). In particular,
+the best results are obtained on the easy/hard split of the Chatbot Arena dataset, where (i) the
+weak annotator 𝐺 is a good proxy of the strong annotator 𝐻 (both are LLMs), and (ii) there is more
+variability in the difficulty of examples according to the predicted𝑈, resulting in a greater opportunity
+for improvement for 𝜋active. On the other hand, while results on AQA and the homogeneous split
+of the Chatbot Arena dataset also show improvements for 𝜋random and 𝜋active over 𝜋base, the relative
+improvement of 𝜋active over 𝜋random is fairly small—indicating that while the weak annotator 𝐺 that is
+used is relatively good on average, there is not much variability in its estimated uncertainty, 𝑢(𝑥), on
+those distributions. To that point, when we compare to performance using the oracle active policy, it is
+also clear that the estimated𝑢(𝑥) is also far from perfect. Even on the datasets where the improvement
+due to the estimated active policy is small, the oracle policy which has knowledge of the true error of
+𝐺 often promises significant headroom: indicating that the working on better autorater uncertainty
+estimation is a promising and important direction for future work.
+5. Conclusion
+This paper introduces active evals, a framework that strategically combines cheap, automated raters
+with more expensive, accurate alternatives to improve evaluation efficiency. We derive annotation poli-
+cies that are optimal in the sense of minimizing expected error under annotation budget constraints,
+and we empirically characterize the conditions under which such policies yield improvements over
+non-hybrid (e.g., human-only) and non-active hybrid alternatives. However, the theoretically-optimal
+annotationpoliciesdevelopedherearedistributiondependent, withafewtask-specificparametersthat
+must be estimated. Furthermore, truly optimal active annotation depends on having an accurate condi-
+tional uncertainty estimates, which may be more difficult to obtain than the original expected quality
+estimates, particularly in a "cold-start" setting. However, many realistic evaluation scenarios involve
+incrementally adding new models to existing benchmarks; as shown in §4.3, policy transfer can work
+quite well. All that said, the optimal fixed sampling rate policy that we derive in this paper, always pro-
+videsasubstantialimprovementoverbaselinesinourexperiments. Ourresultsindicatethatevenwhen
+active sampling is difficult for the reasons outlined above, the simple strategy remains useful.
+References
+[1] Anastasios N Angelopoulos, Stephen Bates, Clara Fannjiang, Michael I Jordan, and Tijana Zrnic.
+Prediction-powered inference. Science, 382(6671):669–674, 2023.
+[2] Anastasios N Angelopoulos, John C Duchi, and Tijana Zrnic. PPI++: Efficient prediction-
+powered inference. arXiv preprint arXiv:2311.01453, 2023.
+[3] Bernd Bohnet, Vinh Q. Tran, Pat Verga, Roee Aharoni, Daniel Andor, Livio Baldini Soares,
+Massimiliano Ciaramita, Jacob Eisenstein, Kuzman Ganchev, Jonathan Herzig, Kai Hui, Tom
+Kwiatkowski, Ji Ma, Jianmo Ni, Lierni Sestorain Saralegui, Tal Schuster, William W. Cohen,
+Michael Collins, Dipanjan Das, Donald Metzler, Slav Petrov, and Kellie Webster. Attributed
+question answering: Evaluation and modeling for attributed large language models. arXiv
+preprint: 2212.08037, 2023.
+[4] Pierre Boyeau, Anastasios N Angelopoulos, Nir Yosef, Jitendra Malik, and Michael I Jordan.
+AutoEval done right: Using synthetic data for model evaluation. arXiv preprint arXiv:2403.07008,
+2024.
+[5] Arun Chaganty, Stephen Mussmann, and Percy Liang. The price of debiasing automatic metrics
+in natural language evalaution. In Iryna Gurevych and Yusuke Miyao, editors, Proceedings of the
+11
+Cost-Optimal Active AI Model Evaluation
+56th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pages 643–653, Melbourne, Australia, July 2018. Association for Computational Linguistics.
+doi: 10.18653/v1/P18-1060. URL https://aclanthology.org/P18-1060/.
+[6] Ivi Chatzi, Eleni Straitouri, Suhas Thejaswi, and Manuel Gomez Rodriguez. Prediction-
+powered ranking of large language models. In A. Globerson, L. Mackey, D. Bel-
+grave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang, editors, Advances in Neural Infor-
+mation Processing Systems, volume 37, pages 113096–113133. Curran Associates, Inc.,
+2024. URL https://proceedings.neurips.cc/paper_files/paper/2024/file/
+cd47cd67caa87f5b1944e00f6781598f-Paper-Conference.pdf.
+[7] Victor Chernozhukov, Denis Chetverikov, Mert Demirer, Esther Duflo, Christian Hansen, Whitney
+Newey, and James Robins. Double/debiased machine learning for treatment and structural
+parameters. The Econometrics Journal, 21(1):C1–C68, 01 2018. ISSN 1368-4221. doi: 10.
+1111/ectj.12097. URL https://doi.org/10.1111/ectj.12097.
+[8] Wei-Lin Chiang, Lianmin Zheng, Ying Sheng, Anastasios Nikolas Angelopoulos, Tianle Li,
+Dacheng Li, Hao Zhang, Banghua Zhu, Michael Jordan, Joseph E. Gonzalez, and Ion Stoica.
+Chatbot arena: An open platform for evaluating llms by human preference. arXiv preprint:
+2403.04132, 2024.
+[9] Elizabeth Clark, Shruti Rijhwani, Sebastian Gehrmann, Joshua Maynez, Roee Aharoni, Vi-
+taly Nikolaev, Thibault Sellam, Aditya Siddhant, Dipanjan Das, and Ankur Parikh. SEA-
+HORSE: A multilingual, multifaceted dataset for summarization evaluation. In Houda
+Bouamor, Juan Pino, and Kalika Bali, editors, Proceedings of the 2023 Conference on Empiri-
+cal Methods in Natural Language Processing, pages 9397–9413, Singapore, December 2023.
+Association for Computational Linguistics. doi: 10.18653/v1/2023.emnlp-main.584. URL
+https://aclanthology.org/2023.emnlp-main.584.
+[10] Jia Deng, Wei Dong, Richard Socher, Li-Jia Li, Kai Li, and Li Fei-Fei. Imagenet: A large-scale
+hierarchical image database. In 2009 IEEE conference on computer vision and pattern recognition,
+pages 248–255. Ieee, 2009.
+[11] Florian E. Dorner, Vivian Yvonne Nastl, and Moritz Hardt. Limits to scalable evaluation at the
+frontier: LLM as judge won’t beat twice the data. In The Thirteenth International Conference on
+Learning Representations, 2025. URL https://openreview.net/forum?id=NO6Tv6QcDs.
+[12] Naoki Egami, Musashi Hinck, Brandon Stewart, and Hanying Wei. Using imperfect surrogates
+for downstream inference: Design-based supervised learning for social science applications of
+large language models. In A. Oh, T. Naumann, A. Globerson, K. Saenko, M. Hardt, and S. Levine,
+editors, Advances in Neural Information Processing Systems, volume 36, pages 68589–68601.
+Curran Associates, Inc., 2023. URL https://proceedings.neurips.cc/paper_files/
+paper/2023/file/d862f7f5445255090de13b825b880d59-Paper-Conference.pdf.
+[13] Adam Fisch, Joshua Maynez, R. Alex Hofer, Bhuwan Dhingra, Amir Globerson, and William W.
+Cohen. Stratified prediction-powered inference for effective hybrid evaluation of language
+models. In The Thirty-eighth Annual Conference on Neural Information Processing Systems, 2024.
+URL https://openreview.net/forum?id=8CBcdDQFDQ.
+[14] Gemini Team. Gemini 1.5: Unlocking multimodal understanding across millions of tokens of
+context, 2024. URL https://arxiv.org/abs/2403.05530.
+[15] Gemma Team. Gemma 3 technical report. arXiv preprint: arXiv 2503.19786, 2025. URL
+https://arxiv.org/abs/2503.19786.
+12
+Cost-Optimal Active AI Model Evaluation
+[16] Kristina Gligorić, Tijana Zrnic, Cinoo Lee, Emmanuel J Candès, and Dan Jurafsky. Can uncon-
+fident llm annotations be used for confident conclusions? arXiv preprint arXiv:2408.15204,
+2024.
+[17] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep residual learning for image
+recognition. In Proceedings of the IEEE conference on computer vision and pattern recognition,
+pages 770–778, 2016.
+[18] Or Honovich, Roee Aharoni, Jonathan Herzig, Hagai Taitelbaum, Doron Kukliansy, Vered Cohen,
+Thomas Scialom, Idan Szpektor, Avinatan Hassidim, and Yossi Matias. True: Re-evaluating
+factual consistency evaluation. arXiv preprint: 2204.04991, 2022.
+[19] Jaehun Jung, Faeze Brahman, and Yejin Choi. Trust or escalate: LLM judges with provable
+guarantees for human agreement. In The Thirteenth International Conference on Learning
+Representations, 2025. URL https://openreview.net/forum?id=UHPnqSTBPO.
+[20] Saurav Kadavath, Tom Conerly, Amanda Askell, Tom Henighan, Dawn Drain, Ethan Perez,
+Nicholas Schiefer, Zac Hatfield-Dodds, Nova DasSarma, Eli Tran-Johnson, et al. Language
+models (mostly) know what they know. arXiv preprint arXiv:2207.05221, 2022.
+[21] John C Platt. Probabilistic outputs for support vector machines and comparisons to regularized
+likelihood methods. In Advances in large margin classifiers, pages 61–74. MIT Press, 1999.
+[22] Colin Raffel, Noam Shazeer, Adam Roberts, Katherine Lee, Sharan Narang, Michael Matena,
+Yanqi Zhou, Wei Li, and Peter J. Liu. Exploring the limits of transfer learning with a unified
+text-to-text transformer. Journal of Machine Learning Research, 21(140):1–67, 2020. URL
+http://jmlr.org/papers/v21/20-074.html.
+[23] B. D. Ripley. Stochastic simulation. John Wiley & Sons, Inc., New York, NY, USA, 1987. ISBN
+0-471-81884-4.
+[24] James M. Robins and Andrea Rotnitzky. Semiparametric efficiency in multivariate regression
+models with missing data. Journal of the American Statistical Association, 90(429):122–129,
+1995. ISSN 01621459. URL http://www.jstor.org/stable/2291135.
+[25] Jon Saad-Falcon, Omar Khattab, Christopher Potts, and Matei Zaharia. ARES: An automated
+evaluation framework for retrieval-augmented generation systems. In Kevin Duh, Helena
+Gomez, and Steven Bethard, editors, Proceedings of the 2024 Conference of the North American
+Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume
+1: Long Papers), pages 338–354, Mexico City, Mexico, June 2024. Association for Computational
+Linguistics. doi: 10.18653/v1/2024.naacl-long.20. URL https://aclanthology.org/
+2024.naacl-long.20/.
+[26] Aman Singh Thakur, Kartik Choudhary, Venkat Srinik Ramayapally, Sankaran Vaidyanathan, and
+DieuwkeHupkes. Judging thejudges: Evaluatingalignmentand vulnerabilitiesin llms-as-judges.
+ArXiv preprint: arXiv 2406.12624, 2025. URL https://arxiv.org/abs/2406.12624.
+[27] Anastasios A. (Anastasios Athanasios) Tsiatis. Semiparametric theory and missing data. Springer
+series in statistics. Springer, New York, 2006. ISBN 9780387373454.
+[28] Aad W Van der Vaart. Asymptotic statistics, volume 3. Cambridge university press, 2000.
+[29] Miao Xiong, Zhiyuan Hu, Xinyang Lu, YIFEI LI, Jie Fu, Junxian He, and Bryan Hooi. Can
+LLMs express their uncertainty? an empirical evaluation of confidence elicitation in LLMs.
+13
+Cost-Optimal Active AI Model Evaluation
+In The Twelfth International Conference on Learning Representations, 2024. URL https://
+openreview.net/forum?id=gjeQKFxFpZ.
+[30] Linting Xue, Noah Constant, Adam Roberts, Mihir Kale, Rami Al-Rfou, Aditya Siddhant, Aditya
+Barua, and Colin Raffel. mt5: A massively multilingual pre-trained text-to-text transformer.
+arXiv preprint arXiv:2010.11934, 2020.
+[31] Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao Zhuang,
+Zi Lin, Zhuohan Li, Dacheng Li, Eric Xing, Hao Zhang, Joseph E. Gonzalez, and Ion Stoica.
+Judging LLM-as-a-judge with MT-bench and chatbot arena. In Thirty-seventh Conference on
+Neural Information Processing Systems Datasets and Benchmarks Track, 2023. URL https:
+//openreview.net/forum?id=uccHPGDlao.
+[32] Tijana Zrnic and Emmanuel J Candès. Active statistical inference. arXiv preprint
+arXiv:2403.03208, 2024.
+[33] Tijana Zrnic and Emmanuel J. Candès. Cross-prediction-powered inference. Proceedings of the
+National Academy of Sciences, 121(15):e2322083121, 2024. doi: 10.1073/pnas.2322083121.
+URL https://www.pnas.org/doi/abs/10.1073/pnas.2322083121.
+14
+Cost-Optimal Active AI Model Evaluation
+Contents
+A Broader impacts 16
+B Additional theoretical results 16
+B.1 Derivation of Error𝑇(𝜋) . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16
+B.2 Power tuning . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16
+B.3 Optimal random annotation: discrete time case . . . . . . . . . . . . . . . . . . . . . 17
+B.4 Extension to convex M-estimators . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17
+B.5 Effects of noisy policy parameters on estimator variance . . . . . . . . . . . . . . . . 19
+B.6 Optimal active sampling of input evaluation queries . . . . . . . . . . . . . . . . . . . 20
+B.7 Informative special cases for 𝜋active . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21
+C Proofs 22
+C.1 Proof of Proposition 1 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22
+C.2 Proof of Proposition 2 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 23
+C.3 Proof of Proposition 4 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26
+C.4 Proof of Proposition 5 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27
+C.5 Proof of Proposition 6 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27
+C.6 Proof of Proposition 8 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29
+C.7 Proof of Corollary 9 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29
+C.8 Proof of Proposition 10 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29
+D Additional empirical results 30
+D.1 Bernoulli data . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30
+D.2 Real data . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31
+E Implementation details 32
+15
+Cost-Optimal Active AI Model Evaluation
+A. Broader impacts
+This paper describes fundamental research on the evaluation of generative AI systems, which is a core
+technical challenge. Hybrid active evaluation has the potential to improve the cost/accuracy tradeoff
+of system evaluation, which can make high-quality AI systems easier to build, deploy, and monitor.
+We do not speculate about broader impacts that may follow from this technical contribution.
+B. Additional theoretical results
+B.1. Derivation of Error𝑇(𝜋)
+We provide a short derivation of Error𝑇(𝜋) in (2). Because the estimator ˆ𝜃𝜋 𝑇 is unbiased,
+𝔼
+[(
+ˆ𝜃𝜋 𝑇 −𝜃∗
+) 2]
+= Var( ˆ𝜃𝜋 𝑇) = 1 𝑇 Var(Δ𝜋)
+when 𝜋 and 𝑔 are fixed, and where Δ𝜋 = 𝐺+(𝐻−𝐺)2 𝜉 𝜋(𝑋). Then,
+Var(Δ𝜋) = 𝔼
+[(
+𝐺+(𝐻−𝐺) 𝜉 𝜋(𝑋) ) 2] −(𝜃∗)2
+= 𝔼
+[
+𝐺2] + 𝔼
+[(
+(𝐻−𝐺) 𝜉 𝜋(𝑋) ) 2] + 2𝔼 [ 𝐺(𝐻−𝐺) 𝜉 𝜋(𝑋) ] −(𝜃∗)2
+= 𝔼
+[
+𝐺2] + 𝔼 [ (𝐻−𝐺)2 1 𝜋(𝑋) ] + 2𝔼 [𝐺(𝐻−𝐺)]−(𝜃∗)2
+= Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝜋(𝑋) ] .
+B.2. Power tuning
+Angelopoulos et al. [2] proposed "power tuning" as a way to improve upon the standard PPI estimator
+by allowing the estimator to adapt to the "usefulness" of the supplementary predictions (here, the
+weak rater G) with a tuning parameter 𝜆 ∈ ℝ. We now extend this to our setting.
+Let us consider a modified version of our estimator, with some fixed policy 𝜋 and 𝜆 ∈ ℝ:
+ˆ𝜃𝜆 𝑇 = 1 𝑇
+𝑇∑︁
+𝑡=1
+𝜆𝐺𝑡 +(𝐻𝑡 −𝜆𝐺𝑡) 𝜉𝑡 𝜋(𝑋𝑡).
+For all values of 𝜆, this estimator is unbiased. Our job is to pick the value with minimum error.
+Following the previous derivation in Section B.1, the error of the estimator is
+Error𝑇,𝜋(𝜆) = 1 𝑇 ( Var(𝐻)− 𝔼[(𝐻−𝜆𝐺)2]+ 𝔼 [ (𝐻−𝜆𝐺)2 1 𝜋(𝑋) ]) ,
+which is optimized by
+𝜆∗ = argmin
+𝜆∈ℝ
+𝔼
+[
+(𝐻−𝜆𝐺)2
+( 1
+𝜋(𝑋)− 1
+)]
+= argmin
+𝜆∈ℝ
+𝜆2𝔼
+[
+𝐺2
+( 1
+𝜋(𝑋)− 1
+)]
+− 2𝜆𝔼
+[
+𝐻𝐺
+( 1
+𝜋(𝑋)− 1
+)]
+.
+16
+Cost-Optimal Active AI Model Evaluation
+The above expression is quadratic in 𝜆, and its optimizer is
+𝜆∗ = 𝔼
+[
+𝐻𝐺
+(
+1
+𝜋(𝑋) − 1
+)]
+𝔼
+[
+𝐺2
+(
+1
+𝜋(𝑋) − 1
+)] ,
+which can be estimated in any consistent way, e.g., by its prediction-powered plug-in that can be
+computed after sampling all (𝑋𝑡,𝐺𝑡,𝐻𝑡,𝜉𝑡) as:
+ˆ𝜆𝑇 =
+1
+𝑇
+𝑇˝
+𝑡=1
+(
+𝐺2 𝑡 +(𝐻𝑡𝐺𝑡 −𝐺2 𝑡 ) 𝜉𝑡 𝜋𝑡(𝑋𝑡)
+) (
+1
+𝜋𝑡(𝑋𝑡) − 1
+)
+1
+𝑇
+𝑇˝
+𝑡=1
+𝐺2 𝑡
+(
+1
+𝜋𝑡(𝑋𝑡) − 1
+) .
+B.3. Optimal random annotation: discrete time case
+The following proposition is the full version of Proposition 1—with the constraint that 𝑇 stop is an
+integer. This leads to a substantially more complex optimization problem; we show the solution here,
+but we do not implement it in practice.
+Proposition 4. Let (𝑋1,𝐺1,𝐻1),...,(𝑋𝑇,𝐺𝑇,𝐻𝑇), 𝑇 ∈ ℕ, be an i.i.d. sequence of real-valued random
+variables with joint distribution 𝑃, and define Error, Cost, and Πrandom as above. Additionally, define the
+optimization problem
+minimize
+𝜋∈Πrandom
+𝑇 stop ∈ℕ+
+Error𝑇 stop (𝜋)
+subject to Cost𝑇 stop (𝜋)≤ 𝐵.
+(6)
+Then the optimal solution to Problem (6) is either 𝜋∗(𝑥) = 1 or
+𝜋∗(𝑥) = 𝐵−𝑘∗𝑐𝑔
+𝑘∗𝑐ℎ .
+for all 𝑥 ∈X, where
+𝑘∗ = argmin
+𝑘∈K
+1
+𝑘
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] ) + 𝑐ℎ
+𝐵−𝑘𝑐𝑔
+𝔼[(𝐻−𝐺)2],
+and
+K =
+
+
+ 𝐵 1 + √︃ 𝑐ℎ 𝑐𝑔 𝔼[(𝐻−𝐺) 2 ] Var(𝐻)−𝔼[(𝐻−𝐺) 2 ] 𝑐𝑔 −𝑐ℎ 𝔼[(𝐻−𝐺) 2 ] Var(𝐻)−𝔼[(𝐻−𝐺) 2 ]  ,  𝐵 1 + √︃ 𝑐ℎ 𝑐𝑔 𝔼[(𝐻−𝐺) 2 ] Var(𝐻)−𝔼[(𝐻−𝐺) 2 ] 𝑐𝑔 −𝑐ℎ 𝔼[(𝐻−𝐺) 2 ] Var(𝐻)−𝔼[(𝐻−𝐺) 2 ]    .
+It is easy to disambiguate between 𝑝∗ = 1 and the optimal policy based on 𝑘∗ by comparing the
+objective values directly.
+B.4. Extension to convex M-estimators
+Here we give an extension of Proposition 2 to general convex M-estimators [28]. Consider a convex
+loss function, ℓ𝜃 for some 𝜃 ∈ ℝ𝑑, equipped with the simplified notation ℓ𝜃,𝑡 = ℓ𝜃(𝑋𝑡,𝐻𝑡) for all 𝑡 ∈ ℕ
+and ℓ𝑔 𝜃,𝑡 = ℓ𝜃(𝑋𝑡,𝐺𝑇). We also use ℓ𝜃 = ℓ𝜃(𝑋,𝐻) and ℓ𝑔 𝜃 = ℓ𝜃(𝑋,𝐺) for generic points (𝑋,𝐺,𝐻)∼ 𝑃. The
+target of estimation is the population minimizer, 𝜃∗ = argmin𝜃∈ℝ𝑑 𝔼[ℓ𝜃]. The active estimator is
+ˆ𝜃𝑇 = argmin
+𝜃∈ℝ𝑑
+1
+𝑇
+𝑇∑︁
+𝑡=1
+Δ𝜃,𝑡 where Δ𝜃,𝑡 = ℓ𝑔 𝜃,𝑡 + ( ℓ𝜃,𝑡 −ℓ𝑔 𝜃,𝑡 ) 𝜉𝑡 𝜋𝑡(𝑋𝑡),
+17
+Cost-Optimal Active AI Model Evaluation
+for some sequence of annotation policies 𝜋𝑡, 𝑡 ∈ ℕ. For the purpose of deriving optimal annotation
+policies when 𝜋𝑡 is fixed as in Section 2, we will also define
+ˆ𝜃𝜋 𝑇 = argmin
+𝜃∈ℝ𝑑
+1
+𝑇
+𝑇∑︁
+𝑡=1
+Δ𝜃,𝑡 where Δ𝜃,𝑡 = ℓ𝑔 𝜃,𝑡 + ( ℓ𝜃,𝑡 −ℓ𝑔 𝜃,𝑡 ) 𝜉𝑡 𝜋(𝑋𝑡).
+Unlike the estimator in the case of mean estimation from Section 2, ˆ𝜃𝜋 𝑇 does not have a closed-form
+variance in finite samples. The standard solution in the analysis of M-estimators is to appeal to the
+asymptotic linearity of M-estimators to analyze the variance [28], as is done in Theorem 1 of Zrnic
+and Candès [32]. The result below combines the aforementioned theorem with standard parametric
+analysis to give the asymptotic distribution of the squared error.
+Proposition 5. Let ℓ𝜃 be smooth (see Assumption 1 in [32]) and define the Hessian 𝑊𝜃∗ = ∇2𝔼[ℓ𝜃∗,𝑡].
+Then if ˆ𝜃𝜋 𝑇 𝑝 →𝜃∗, we have √
+𝑇( ˆ𝜃𝜋 𝑇 −𝜃∗) 𝑑 →N(0, Σ∗),
+where Σ∗ = 𝑊−1 𝜃∗ Var ( ∇ℓ𝑔 𝜃∗,𝑡 + ( ∇ℓ𝜃∗,𝑡 −∇ℓ𝑔 𝜃∗,𝑡 ) 𝜉𝑡 𝜋(𝑋𝑡) ) 𝑊−1 𝜃∗ . Therefore, we have
+𝑇
+ˆ𝜃𝜋 𝑇 −𝜃∗  2 2 𝑑 → ∑︁ 𝑗∈[𝑑] 𝜆𝑗𝜁𝑗,
+where 𝜁𝑗
+i.i.d.∼ 𝜒2 1 for all 𝑗 ∈[𝑑] and 𝜆𝑗 is the 𝑗th eigenvalue of Σ∗.
+The above proposition gives us consistency of the active estimator, and more importantly, the asymp-
+totic distribution of the squared error. Since 𝔼[𝜁𝑗] = 1 for all 𝑗, and the sum of the eigenvalues of
+a square matrix is equal to the trace, we know the mean-squared error is asymptotically equal to
+Error𝑇(𝜋) = 1 𝑇 Tr(Σ∗). With this in hand, we can use the same strategy from earlier to find the optimal
+annotation policy, using the asymptotic approximation of the error. For simplicity, here we assume that
+we are always on the interior of the constrained optimization problem, i.e., we solve for unconstrained
+𝜋(𝑥) while assuming that 𝛾∗√︁ 𝑢(𝑋)≤ 1. That said, a more rigorous treatment analogous to that in
+Proposition 2 can also be applied here, which we leave to future work.
+Proposition 6. In the setting of Proposition 5, let (𝑋1,𝐺1,𝐻1),...,(𝑋𝑇,𝐺𝑇,𝐻𝑇), 𝑇 ∈ ℕ, be an i.i.d.
+sequence of real-valued random variables with joint distribution 𝑃, and define Error𝑇(𝜋) = 1 𝑇 ˝ 𝑗∈[𝑑] Tr(Σ∗).
+Furthermore, define Cost and Π as in Proposition 2.
+Construct the optimization problem
+minimize
+𝜋∈F, 𝑇 stop ∈ℝ>0
+Error𝑇 stop (𝜋)
+subject to Cost𝑇 stop (𝜋)≤ 𝐵.
+(7)
+where F = {𝑥 ↦→ 𝑓(𝑥) : 𝑓(𝑥)∈(0,∞); ∀𝑥 ∈X}. Then the solution to Problem (7) is
+𝜋∗(𝑥) =
+√︄
+𝑐𝑔
+𝑐ℎ
+· 𝑢(𝑥) 𝐶
+where
+𝑢(𝑥) = 𝔼
+[
+Tr
+(
+𝑊−1 𝜃∗
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+) (
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)⊤
+𝑊−1 𝜃∗
+)
+| 𝑋 = 𝑥
+]
+,
+and
+𝐶 = Tr
+(
+𝑊−1 𝜃∗
+(
+𝔼
+[
+∇ℓ𝑔 𝜃∗(∇ℓ𝜃∗)⊤+(∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗)(∇ℓ𝑔 𝜃∗)⊤] − 𝔼[∇ℓ𝜃∗]𝔼[∇ℓ𝜃∗]⊤ ) 𝑊−1 𝜃∗ ) .
+18
+Cost-Optimal Active AI Model Evaluation
+Remark 7. When 𝜋∗(𝑥)≤ 1, ∀𝑥 ∈X, then 𝜋∗ is also optimal for Problem (7) solved for 𝜋 ∈ Π.
+B.4.1. Mean estimation
+In the case of mean estimation, the loss function takes the form
+ℓ𝜃(𝑥,ℎ) = 1 2 (ℎ−𝜃)2,
+where ∇ℓ𝜃∗(𝑋,𝐻)−∇ℓ𝜃∗(𝑋,𝐺) = 𝐻 −𝐺, and 𝑊𝜃∗ is the identity matrix. Plugging back into 𝜋∗ in
+Proposition 6 recovers 𝜋active from Proposition 2 without clipping (𝜏∗ = ∞), i.e.,
+√︄
+𝑐𝑔
+𝑐ℎ
+𝔼[(𝐻−𝐺)2 | 𝑋 = 𝑥]
+Var(𝐻)− 𝔼[(𝐻−𝐺)2].
+B.4.2. Generalized linear models
+In the case of GLMs, the loss function takes the form
+ℓ𝜃(𝑥,ℎ) = −ℎ𝑥⊤𝜃+𝜓(𝑥⊤𝜃)
+for some convex log-partition function 𝜓. Thus, ∇ℓ𝜃∗(𝑋,𝐻)−∇ℓ𝜃∗(𝑋,𝐺) = (𝐺−𝐻)𝑋. So, again by the
+linearity of the trace, we have that
+𝜋∗(𝑥)∝
+√︂
+𝔼
+[
+(𝐻−𝐺)2 | 𝑋 = 𝑥 ] Tr ( 𝑊−1 𝜃∗ 𝑥𝑥⊤𝑊−1 𝜃∗ ) .
+B.5. Effects of noisy policy parameters on estimator variance
+In practice, we will be using only an imperfect estimate of 𝑢(𝑥) for 𝜋active, which can negatively
+affect the performance of 𝜋active to a substantial degree, as we have seen for some of the datasets
+in Section 4. Similarly, we will also only be using imperfect estimates of the optimal scaling and
+thresholding parameters used in 𝜋active, which further limit performance.
+There are two main factors that affect the error of a policy:
+1. The variance, Var(Δ𝜋), of each active increment Δ𝜋, where Δ𝜋 = 𝐺+(𝐻−𝐺) 𝜉 𝜋(𝑋).
+2. The average sample size at which the estimator runs out of budget, 𝑇 stop = 𝐵 𝑐ℎ𝔼[𝜋(𝑋)]+𝑐𝑔 .
+In this section, we provide some additional theoretical analysis on the first factor, i.e., the increase in
+Var(Δ𝜋) due to the mispecification error of an estimated active policy, while noting that the total error
+will be further affected by the relative increase/decrease of the mean sampling rate, 𝔼[𝜋(𝑋)].
+Proposition 8. In the same setting as Proposition 2, let ˜𝜋 : X→(0, 1] be any function satisfying
+𝔼
+[ 1
+˜𝜋(𝑋)− 1 𝜋∗(𝑥) ] ≤ 𝛿,
+where 𝜋∗ is the oracle estimate of 𝜋active. Let (𝐻−𝐺)2 a.s. ≤ 𝑏. Then Var(Δ ˜𝜋)≤ Var(Δ𝜋∗ )+𝑏𝛿.
+If we simply things by assuming an additive error model for a policy without thresholding (i.e.,
+𝜏∗ = ∞), we can refine the bound somewhat further:
+Corollary 9. Let ˜𝜋 = ˜𝛾
+√︁
+˜𝑢(𝑥), where ˜𝛾 = 𝛾∗+𝛿𝛾, ˜𝑢(𝑥) = 𝑢(𝑥)+𝛿𝑢(𝑥), and 𝑢(𝑋) a.s. ≥ 𝜖. Further assume
+that ˜𝜋 is admissible, i.e., ˜𝜋(𝑥)∈(0, 1]∀𝑥. Then, up to first-order terms in 𝛿𝛾 and 𝛿𝑢(𝑥),
+Var(Δ ˜𝜋)≤ Var(Δ𝜋∗ )+𝑏 ( |𝛿𝛾| (𝛾∗)2√𝜖 + 1 2𝛾∗𝜖3/2 𝔼[|𝛿𝑈(𝑋)|] ) .
+19
+Cost-Optimal Active AI Model Evaluation
+We can make a few observations about the results in Proposition 8 and Corollary 9. First, as long as
+the error, (𝐻−𝐺)2 is bounded, and the estimated inverse propensity score 1/˜𝜋(𝑋) is not significantly
+higher than the oracle inverse propensity score 1/𝜋∗(𝑋) on average, then the increase in variance
+over the oracle will not be that large. Generally speaking, this is satisfied when the estimated policy
+is not overconfident on examples that in fact have high error. Of course, regularizing the estimated
+policy to be underconfident on all examples is also not always a satisfying solution: as 𝔼[ ˜𝜋(𝑋)]→ 1,
+we obtain a policy that is no better than 𝜋base. Similarly, as seen in Section 3, the headroom for 𝜋active
+over 𝜋base is largest when (𝐻−𝐺)2 is not bounded (e.g., the Gaussian data setting compared to the
+Bernoulli data setting), as large (𝐻−𝐺)2 also increase the possible variance of 𝑈. This reinforces the
+importance of having accurate uncertainty estimates when computing active policies.
+B.6. Optimal active sampling of input evaluation queries
+This section shows how to optimally choose the distribution of 𝑋. In contrast, Section 2 in the main
+paper focuses only on querying annotators for 𝐻 given i.i.d. samples from the fixed distribution 𝑃
+for 𝑋. Deciding which inputs to sample can be a more difficult problem than deciding whether to
+annotate a given input sample because X can be large and complex. However, we can always apply
+the optimal rules to a coarse stratification of X. Towards this end, we define the estimator
+ˆ𝜃𝑄,𝜋 𝑇 = 1 𝑇
+𝑇∑︁
+𝑡=1
+Δ𝑡, where Δ𝑄,𝜋 𝑡 = 𝑑𝑃 𝑑𝑄(𝑋𝑡) ( 𝐺𝑡 +(𝐻𝑡 −𝐺𝑡) 𝜉𝑡 𝜋(𝑋𝑡) ) ,
+𝑋𝑡
+i.i.d.∼ 𝑄, 𝐻𝑡 ∼ 𝑃𝐻|𝑋, 𝐺𝑡 ∼ 𝑃𝐺|𝑋
+which is our previous estimator with a fixed policy 𝜋, and where the 𝑋 are sampled from a distribution
+𝑄, and the distribution of 𝐻 | 𝑋 and 𝐺 | 𝑋 remain unchanged. This estimator is unbiased for 𝜃∗, and a
+straightforward calculation gives that the error of the estimator is
+Error𝑇(𝑄,𝜋) = 𝔼𝑄
+[(
+ˆ𝜃𝑄,𝜋 𝑇 −𝜃∗
+) 2]
+= 1 𝑇 Var(Δ𝑄,𝜋)
+= 1 𝑇 ( 𝔼𝑃 [ 𝑑𝑃 𝑑𝑄(𝑋) ( 𝐻2 + ( 1 𝜋(𝑋)− 1 ) (𝐻−𝐺)2 )] −(𝜃∗)2 ) .
+The goal is to pick a distribution 𝑄 to minimize the error of the estimator. The following proposition
+gives an explicit form for this optimal sampling distribution.
+Proposition 10. Define Error𝑇 as above, and define the set of all strictly positive densities, Q = {𝑥 ↦→
+𝑄(𝑥) : 𝑄(𝑥)∈ ℝ>0 and 𝑄 ∈ ΔX}. Furthermore, define the optimization problem
+minimize
+𝑄∈Q
+Error𝑇(𝑄,𝜋) (8)
+for a fixed time 𝑇 ∈ ℕ. Then the solution to Problem (3) is
+𝑄∗(𝑥) = ℙ(𝑋 = 𝑥)
+√︁
+𝜈(𝑥)
+𝔼𝑃[
+√︁
+𝜈(𝑋)]
+,
+where
+𝜈(𝑥) = 𝔼𝑃
+[(
+𝐻2 +
+( 1
+𝜋(𝑋)− 1
+)
+(𝐻−𝐺)2
+)  𝑋 = 𝑥 ]
+for all 𝑥 ∈X.
+We leave empirical exploration of active input sampling to future work.
+20
+Cost-Optimal Active AI Model Evaluation
+B.7. Informative special cases for 𝜋active
+Prior work [32; 16] target some fixed, prespecified value (i.e., some ratio 𝑛/𝑁) for 𝔼[𝜋(𝑋)]. A
+key distinction of this work is that we also optimize 𝔼[𝜋(𝑋)], which will depend strongly on 𝑐𝑔/𝑐ℎ,
+that is, the cost ratio of 𝐺 to 𝐻. In this section we analyze two extreme, but informative cases, for
+active sampling when either 𝑐𝑔/𝑐ℎ = 0 or 𝑐𝑔/𝑐ℎ = ∞, that serve to illustrate how 𝔼[𝜋active (𝑋)] for the
+cost-optimal policy 𝜋active can consequently be as extreme as 0 or 1.
+Optimal policy for 𝑐𝑔 = 0
+We start with the special case where 𝑐𝑔 = 0, so that we can obtain essentially infinitely many queries
+of the weak rater 𝐺 irrespective of the budget constraint. In this case, we expect that unless 𝐺 has a
+prohibitively large error 𝔼[(𝐻−𝐺)2], we can purely rely on querying 𝐺, and overcome its error with
+sufficiently many samples. Indeed, let us assume that 𝔼[(𝐻−𝐺)2] = 𝔼[𝑈] < Var(𝐻). Then we note
+that for any 𝜏 > 0:
+𝜏
+√︄
+𝑐𝑔/𝑐ℎ + ℙ(𝑈 > 𝜏2)
+Var(𝐻)− 𝔼[𝑈1
+{
+𝑈 ≤ 𝜏2} ] =
+√︄
+𝜏2ℙ(𝑈 > 𝜏2)
+Var(𝐻)− 𝔼[𝑈1
+{
+𝑈 ≤ 𝜏2} ]
+≤
+√︄
+𝜏2ℙ(𝑈 > 𝜏2)
+𝔼[𝑈]− 𝔼[𝑈1
+{
+𝑈 ≤ 𝜏2} ]
+=
+√︄
+𝜏2ℙ(𝑈 > 𝜏2)
+𝔼[𝑈1
+{
+𝑈 > 𝜏2} ]≤ 1,
+where the first inequality is due to our assumption that 𝔼[𝑈] < Var(𝐻), and the last inequality follows
+from 𝔼[𝑈1
+{
+𝑈 > 𝜏2} ] > 𝜏2ℙ(𝑈 > 𝜏2). Consequently, we get that in this case,
+𝛾∗(𝜏) =
+√︄
+ℙ(𝑈 > 𝜏2)
+Var(𝐻)− 𝔼[𝑈1
+{
+𝑈 ≤ 𝜏2} ] .
+Suppose for now that we only consider the values 𝜏 where 𝑈 further satisfies that
+√
+𝑈𝛾∗(𝜏)≤ 1 almost
+surely, and denote this set by T. Let Δ = Var(𝐻)− 𝔼[𝑈] > 0. Then we see that
+min
+𝜏∈T
+𝑐ℎ𝔼[𝜋clip (𝑥; 𝜏)]
+[
+Δ + 𝔼
+[ 𝑈
+𝜋clip (𝑥; 𝜏)
+]]
+= min
+𝜏∈T
+𝑐ℎ𝔼[
+√
+𝑈𝛾∗(𝜏)]
+[
+Δ + 𝔼
+[ 𝑈√
+𝑈𝛾∗(𝜏)
+]]
+= min
+𝜏∈T
+𝑐ℎ𝔼[
+√
+𝑈𝛾∗(𝜏)]Δ +𝑐ℎ𝔼[ √ 𝑈𝛾∗(𝜏)]𝔼
+[ √
+𝑈
+𝛾∗(𝜏)
+]
+.
+Since 𝛾∗(𝜏) is deterministic, it cancels from the second term above, and we get that the annotation
+cost over 𝜏 ∈T is monotonically increasing in 𝛾∗(𝜏), meaning that we choose 𝜏→∞, which yields
+𝛾∗(𝜏)→ 0 (since 𝑃(𝑈 > ∞) = 0). We also note that whenever √ 𝑈 ≤ 𝐵, all 𝜏 such that 𝛾∗(𝜏) < 1/𝐵
+are in T trivially, since this satisfies
+√
+𝑈𝛾∗(𝜏) < 1. In particular, this includes our choice of 𝜏 →∞,
+which ensures that 𝛾∗(𝜏)→ 0. Finally, we note that from the proof of Proposition 2 (specifically,
+Equation 11), we have that 𝜋(𝑥) = 𝛾
+√︁
+𝑢(𝑥) minimizes the objective
+(𝑐ℎ𝐸[𝜋(𝑋)]+𝑐𝑔)
+[
+Var(𝐻)− 𝔼[𝑈]+ 𝔼
+[ 𝑈
+𝜋(𝑋)
+]]
+,
+over all mappings 𝜋 ∈{𝑥 ↦→ 𝑓(𝑥) : 𝑓(𝑥)∈(0,∞); ∀𝑥 ∈X}. Since we find that our optimal choice
+without imposing the constraint 𝜋(𝑥; 𝜏)≤ 1 is already feasible, it is also optimal for the constrained
+problem, 𝜋 ∈{𝑥 ↦→ 𝑓(𝑥) : 𝑓(𝑥)∈(0, 1]; ∀𝑥 ∈X}.
+21
+Cost-Optimal Active AI Model Evaluation
+Optimal policy for 𝑐ℎ = 0
+The other extreme case is simpler. When 𝑐ℎ = 0, the objective for 𝜏∗ becomes monotonically decreasing
+in 𝜋(𝑥; 𝜏). If we assume that 𝜏 is such that 𝛾∗(𝜏) < 1/𝜏, then we find that the expression
+√︄
+𝑐𝑔/𝑐ℎ + ℙ ( 𝑈 > 𝜏2) (Var(𝐻)− 𝔼[𝑈1 { 𝑈 ≤ 𝜏2} ]) +
+becomes infinite due to 𝑐ℎ = 0, and hence we must have 𝛾∗(𝜏) = 1/𝜏. However, for any 𝑥 such that
+𝜋(𝑥; 𝜏) < 1, we have 1/𝜋(𝑥; 𝜏) = 𝜏/
+√︁
+𝑢(𝑥). Consequently, minimizing over 𝜏 results in 𝜏 = 0. But this
+gives 𝜋(𝑥; 𝜏) = ∞, so that we must have 𝜋(𝑥; 𝜏) = 1 for all 𝑥. Intuitively, this makes sense because any
+𝜋(𝑥; 𝜏) < 1 results in an estimator with variance strictly greater than Var(𝐻), but having 𝜋(𝑥; 𝜏)≡ 1
+allows us to attain the smallest possible variance of Var(𝐻). Since there is no effect of these choices
+on the estimation cost, we choose the lowest variance estimator in this case, and direct all our queries
+to the strong rater.
+C. Proofs
+C.1. Proof of Proposition 1
+Proof. Since Error𝑇(𝜋) is monotone in 𝑇 for all 𝜋, we should first set 𝑇 stop to be the largest 𝑇 for which
+the constraint holds. This value is
+𝑇 stop = 𝐵 𝑐ℎ𝑝+𝑐𝑔 .
+Plugging this into the objective yields
+(𝑐ℎ𝑝+𝑐𝑔)
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 1 𝑝 𝔼 [ (𝐻−𝐺)2]) ,
+which, after removing terms that do not depend on 𝑝, is equivalent to minimizing
+𝑐ℎ𝑝
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] ) + 𝑐𝑔
+𝑝 𝔼
+[
+(𝐻−𝐺)2]
+subject to the constraint that 𝑝 ∈[0, 1].
+This is a convex problem in 𝑝, and we know that the solution lies either on the boundary or on the
+interior. We will compare the values of the objectives in three cases: 𝑝∗ = 0, 𝑝∗ = 1, and 𝑝∗∈(0, 1). It
+is clear that 𝑝∗ = 0 is infeasible (unless 𝐻 a.s. = 𝐺, which renders the problem trivial) because the factor
+𝑐𝑔/𝑝 appears in the above objective. In the case that 𝑝∗ = 1, the objective value is
+𝑐ℎ
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] ) +𝑐𝑔𝔼 [ (𝐻−𝐺)2] .
+In the case that 𝑝∗∈(0, 1), it must be a critical value, so it satisfies the first-order condition
+𝑐ℎ
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] ) = 𝑐𝑔
+(𝑝∗)2 𝔼[(𝐻−𝐺)2],
+and thus,
+(𝑝∗)2 = 𝑐𝑔𝔼[(𝐻−𝐺)2] 𝑐ℎ(Var(𝐻)− 𝔼[(𝐻−𝐺)2]). (9)
+However, because we are in the case 𝑝∗∈(0, 1), the right-hand side above must be positive (otherwise
+the square root would be imaginary), and it cannot be greater than 1 (otherwise we would have
+𝑝∗ > 1, which is a contradiction). This gives us that
+𝑝∗∈(0, 1) =⇒ 𝔼[(𝐻−𝐺)2] < Var(𝐻) and (𝑐𝑔 +𝑐ℎ)𝔼[(𝐻−𝐺)2] < 𝑐ℎVar(𝐻).
+22
+Cost-Optimal Active AI Model Evaluation
+Under these conditions, we can take square roots on both sides of (9) to obtain
+𝑝∗ =
+v√𝑐𝑔
+𝑐ℎ
+1
+Var(𝐻)
+𝔼[(𝐻−𝐺) 2 ] − 1
+.
+The objective value at this point is
+2√𝑐𝑔𝑐ℎ
+√︃
+𝔼[(𝐻−𝐺)2](Var(𝐻)− 𝔼[(𝐻−𝐺)2]).
+Finally, comparing the above objective value with that of 𝑝∗ = 1, we have that
+2√𝑐𝑔𝑐ℎ
+√︃
+𝔼[(𝐻−𝐺)2](Var(𝐻)− 𝔼[(𝐻−𝐺)2]) < 𝑐ℎ
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] ) +𝑐𝑔𝔼 [ (𝐻−𝐺)2]
+⇐⇒0 < 𝑐2 ℎ
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] ) 2 − 2𝑐𝑔𝑐ℎ𝔼[(𝐻−𝐺)2](Var(𝐻)− 𝔼[(𝐻−𝐺)2])+𝑐2 𝑔 𝔼 [ (𝐻−𝐺)2] 2
+⇐⇒0 <
+(
+𝑐ℎ(Var(𝐻)− 𝔼[(𝐻−𝐺)2])−𝑐𝑔𝔼[(𝐻−𝐺)2] ) 2 .
+Under the condition that (𝑐𝑔 +𝑐ℎ)𝔼[(𝐻−𝐺)2] < 𝑐ℎVar(𝐻), the above inequality cannot hold, since the
+squared term on the right-hand side will always be positive (and nonzero). Thus, we have that
+𝑝∗ =
+
+
+√︂
+𝑐𝑔
+𝑐ℎ
+1
+Var(𝐻)
+𝔼[(𝐻−𝐺) 2 ]−1 if (𝑐𝑔 +𝑐ℎ)𝔼[(𝐻−𝐺)2] < 𝑐ℎVar(𝐻) and 𝔼[(𝐻−𝐺)2] < Var(𝐻)
+1 otherwise.
+Under the constraint that 𝑐ℎ ≥ 𝑐𝑔, this simplifies to
+𝑝∗ =   √︃ 𝑐𝑔 𝑐ℎ 𝔼[(𝐻−𝐺) 2 ] Var(𝐻)−𝔼[(𝐻−𝐺) 2 ] if 𝔼[(𝐻−𝐺)2] < 𝑐ℎ 𝑐𝑔+𝑐ℎ Var(𝐻) 1 otherwise.
+□
+C.2. Proof of Proposition 2
+Proof. Following the simplification of Problem (3) in the proof of Proposition (1), Problem (5) is also
+equivalent to minimizing the following objective:
+𝐽(𝜋) = 𝑐ℎ𝔼[𝜋(𝑋)]
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝜋(𝑋) ]) +𝑐𝑔𝔼 [ (𝐻−𝐺)2 1 𝜋(𝑋) ] .
+At this point, we leverage the discreteness of X to write the objective in a simpler form. Let 𝑃 ∈ ΔX
+be the probability mass function of 𝑋, expressed as a vector, and let 𝐼 ∈{0, 1}|X| be the indicator that
+𝑋 takes each value in X. Furthermore, let 𝑝 ∈[0, 1]|X| be the vector of 𝜋(𝑥) for all 𝑥 ∈X. Then, we
+can express 𝜋(𝑋) = 𝑝⊤𝐼 and 𝔼[𝜋(𝑋)] = 𝑝⊤𝑃, and write the objective as
+𝐽(𝜋) = 𝐽(𝑝) = 𝑝⊤𝑃
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝑝⊤𝐼 ]) + 𝑐𝑔 𝑐ℎ 𝔼 [ (𝐻−𝐺)2 1 𝑝⊤𝐼 ] . (10)
+From here on out, we assume that 𝑃𝑥 > 0 for all 𝑥 ∈X. The final result will hold without loss of
+generality, since the value of the optimal policy on measure-zero points does not change the value of
+the objective. For any 𝑥, we clearly cannot have 𝑝𝑥 = 0, otherwise the objective would be infinite.
+This rules out 𝑝𝑥 = 0 for almost all 𝑥. We are left with the constraint that 𝑝 ⪯ 1.
+23
+Cost-Optimal Active AI Model Evaluation
+Forming the Lagrangian,
+L(𝑝,𝜆) = 𝐽(𝑝)+𝜆⊤(𝑝− 1)
+= 𝑝⊤𝑃
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝑝⊤𝐼 ]) + 𝑐𝑔 𝑐ℎ 𝔼 [ (𝐻−𝐺)2 1 𝑝⊤𝐼 ] +𝜆⊤(𝑝− 1).
+Taking the gradient with respect to 𝑝 gives ∇𝑝L(𝑝,𝜆) equal to
+𝑃
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2] ) − ( 𝑝⊤𝑃+ 𝑐𝑔
+𝑐ℎ
+)
+𝔼
+[
+(𝐻−𝐺)2 𝐼 (𝑝⊤𝐼)2
+]
++𝑃𝔼
+[
+(𝐻−𝐺)2 1 𝑝⊤𝐼 ] +𝜆.
+Setting the gradient to zero coordinate-wise then gives that for each 𝑥,
+𝑃𝑥
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]𝔼
+[
+(𝐻−𝐺)2 1 𝑝⊤𝐼 ]) = ( 𝑝⊤𝑃+ 𝑐𝑔 𝑐ℎ ) 𝔼 [ (𝐻−𝐺)2 𝐼𝑥 𝑝2 𝑥 ] −𝜆𝑥.
+By the definition of the conditional expectation, and rearranging, we can rewrite this as
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝑝⊤𝐼 ] + 𝜆𝑥 𝑃𝑥 = ( 𝑝⊤𝑃+ 𝑐𝑔 𝑐ℎ ) 𝔼 [ (𝐻−𝐺)2 1 𝑝2 𝑥 | 𝑋 = 𝑥 ] .
+Solving for the optimal value as a function of the Lagrange multipliers 𝜆 gives the following expression:
+𝑝𝑥(𝜆)2 =
+(
+𝑝⊤𝑃+ 𝑐𝑔 𝑐ℎ
+)
+𝔼
+[
+(𝐻−𝐺)2 | 𝑋 = 𝑥 ]
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝑝⊤𝐼
+]
++ 𝜆𝑥 𝑃𝑥
+.
+The denominator of this expression is always positive, since for all valid 𝑝, (𝐻−𝐺) 2 𝑝⊤𝐼 a.s. ≥ (𝐻−𝐺)2, and
+the remaining terms are positive. Thus,
+𝑝𝑥(𝜆) =
+vuuuu√ ( 𝑝⊤𝑃+ 𝑐𝑔 𝑐ℎ ) 𝔼 [ (𝐻−𝐺)2 | 𝑋 = 𝑥 ]
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝑝⊤𝐼
+]
++ 𝜆𝑥 𝑃𝑥
+. (11)
+Next, we require some detailed case-by-case analysis.
+Case 1: The Interior. First, we handle the case when the constraint is inactive, i.e., for any fixed 𝜆,
+𝑝𝑥(𝜆)∈(0, 1). (If no such 𝑥 exists, then the solution is trivially 𝑝(𝜆) = 1|X|.) For any 𝑥 such that 𝑝𝑥(𝜆)
+is in the interior, by complementary slackness, 𝜆𝑥 = 0. Now, for any 𝑥′∈X satisfying 𝑝𝑥′(𝜆)∈(0, 1),
+we can write
+𝑝𝑥(𝜆)
+𝑝𝑥′(𝜆) =
+v√
+𝔼
+[
+(𝐻−𝐺)2 | 𝑋 = 𝑥 ]
+𝔼
+[
+(𝐻−𝐺)2 | 𝑋 = 𝑥′] ,
+simply by applying (11) to 𝑥 and 𝑥′, then dividing these expressions. This tells us that for all 𝜆 and
+all 𝑥 such that 𝑝𝑥(𝜆) is in the interior, 𝑝𝑥(𝜆) = 𝛾𝑢(𝑥) for some as-yet-unknown 𝛾 ∈
+(
+0, 1 sup𝑥:𝑝𝑥∈(0,1) 𝑢(𝑥)
+]
+.
+Because 𝜆𝑥 = 0 on these 𝑥, the solution to the optimization problem must have the same property.
+Case 2: The Boundary. When the constraint is active, 𝑝𝑥(𝜆) = 1, since 𝑝𝑥(𝜆) = 0 is almost always
+impossible, as established earlier. Examining (11) shows us that the constraint only activates in the
+case that 𝑢(𝑥) = 𝔼[(𝐻−𝐺)2 | 𝑋 = 𝑥] is too large:
+𝑝𝑥 = 1 ⇐⇒𝑢(𝑥)≥
+vuu√ Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼 [ (𝐻−𝐺)2 1 𝑝⊤𝐼 ]
+𝑝⊤𝑃+ 𝑐𝑔 𝑐ℎ = 𝜏(𝑝),
+24
+Cost-Optimal Active AI Model Evaluation
+since in the alternate case, the unconstrained solution lies in the interior. The Lagrange multiplier 𝜆𝑥,
+in this case, takes on the value such that 𝑝𝑥(𝜆𝑥) = 1; a non-negative such value always exists by virtue
+of the fact that 𝑢(𝑥) is sufficiently large.
+Combining Case 1 and Case 2 tells us that our optimal policy has the form
+𝜋(𝑥) =
+{
+𝛾
+√︁
+𝑢(𝑥)
+√︁
+𝑢(𝑥)≤ 𝜏
+1 otherwise
+,
+for a 𝜏 ∈ ℝ>0 and 𝛾 ∈
+(
+0, inf𝑥 : 𝑢(𝑥)≤𝜏2
+√︁
+𝑢(𝑥)
+]
+, which we assume w.l.o.g. is equivalent to 𝛾 ∈
+(
+0, 1 𝜏
+)
+.
+The constraint on 𝛾 is necessary, as otherwise we can have 𝜋(𝑥) > 1, which is a contradiction.
+Note that another way to express this policy is as 𝑝𝑥 = 1
+{
+𝑢(𝑥) > 𝜏2} +𝛾 √︁ 𝑢(𝑥)1 { 𝑢(𝑥)≤ 𝜏2} . With this
+in mind, and defining the vector𝑈 with entries𝑈𝑥 = 𝔼[(𝐻−𝐺)2 | 𝑋 = 𝑥] and𝑊 = Var(𝐻)− 𝔼[(𝐻−𝐺)2]
+we can rewrite the objective in (10) as
+𝐽(𝑝) =
+(∑︁
+𝑥∈X
+𝑝𝑥𝑃𝑥
+) (
+𝑊 + 𝔼
+[
+(𝐻−𝐺)2 1 𝑝𝑋
+])
++
+𝑐𝑔
+𝑐ℎ
+𝔼
+[
+(𝐻−𝐺)2 1 𝑝𝑋
+]
+which is equivalent to
+𝐽(𝛾,𝜏) = 𝔼
+[
+1
+{
+𝑈𝑋 > 𝜏2} +𝛾 √ 𝑈𝑋 1 { 𝑈𝑋 ≤ 𝜏2}]
+×
+(
+𝑊 + 𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 > 𝜏2}] + 𝔼 [(𝐻−𝐺)2
+𝛾
+√
+𝑈𝑋
+1
+{
+𝑈𝑋 ≤ 𝜏2}])
++
+𝑐𝑔
+𝑐ℎ
+(
+𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 > 𝜏2}] + 𝔼 [(𝐻−𝐺)2
+𝛾
+√
+𝑈𝑋
+1
+{
+𝑈𝑋 ≤ 𝜏2}])
+This objective is convex in 𝛾, but not differentiable or convex in 𝜏. For that reason, we will solve
+for the optimal 𝛾 as a function of 𝜏 subject to the constraint that 𝛾 > 0 and 𝛾
+√︁
+𝑢(𝑥)≤ 1 ∀𝑥 where
+𝑢(𝑥)≤ 𝜏2, and our algorithm will search over 𝜏 to complete the optimization. Keeping only terms
+with a dependence on 𝛾, and recognizing that 𝔼
+[
+(𝐻−𝐺) 2 √
+𝑈𝑋
+]
+= 𝔼
+[√
+𝑈𝑋
+]
+gives the expression
+𝔼
+[√
+𝑈𝑋 1
+{
+𝑈𝑋 ≤ 𝜏2}] ×[ 1
+𝛾
+(
+𝔼
+[
+1
+{
+𝑈𝑋 > 𝜏2}] + 𝑐𝑔 𝑐ℎ
+)
++𝛾
+(
+𝑊 + 𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 > 𝜏2}])] (12)
+Once again, we know that the optimal solution as a function of 𝜏, 𝛾∗(𝜏) lies either on the bound-
+ary or the interior, and we will compare the values of the objective in both cases. In the case that
+𝛾∗(𝜏)∈(0,𝜏−1), 𝛾∗(𝜏) is a critical point, thus differentiating and setting equal to zero gives that
+1
+𝛾∗(𝜏)2
+(𝑐𝑔
+𝑐ℎ
++ ℙ
+(
+𝑈𝑋 > 𝜏2
+))
+= 𝑊 + 𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 > 𝜏2}] ,
+and thus,
+𝛾∗(𝜏)2 =
+𝑐𝑔
+𝑐ℎ + ℙ ( 𝑈𝑋 > 𝜏2)
+𝑊 + 𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 > 𝜏2}] =
+𝑐𝑔
+𝑐ℎ + ℙ ( 𝑈𝑋 > 𝜏2)
+Var(𝐻)− 𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 ≤ 𝜏2}] . (13)
+As in the proof of Proposition 1, because we are in the case 𝛾∗∈(0,𝜏−1), the right-hand side must
+be positive and it cannot be greater than 𝜏−1. This gives us that
+𝛾∗(𝜏)∈(0,𝜏−1) =⇒ 𝔼 [ (𝐻−𝐺)21 { 𝑈𝑋 ≤ 𝜏2}] < Var(𝐻)
+25
+Cost-Optimal Active AI Model Evaluation
+and 𝑐𝑔
+𝑐ℎ + ℙ ( 𝑈𝑋 > 𝜏2)
+Var(𝐻)− 𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 ≤ 𝜏2}] < 1 𝜏2 ,
+and under these conditions we can take square roots on both sides of (13) to obtain
+𝛾∗(𝜏) =
+v√ 𝑐𝑔
+𝑐ℎ + ℙ ( 𝑈𝑋 > 𝜏2)
+Var(𝐻)− 𝔼
+[
+(𝐻−𝐺)21 { 𝑈𝑋 ≤ 𝜏2}] =
+v√ 𝑐𝑔
+𝑐ℎ + ℙ ( 𝑈𝑋 > 𝜏2)
+Var(𝐻)− 𝔼
+[
+𝑈𝑋 1
+{
+𝑈𝑋 ≤ 𝜏2}] . (14)
+Comparing the objective value with 𝛾∗(𝜏) = 𝜏−1 vs (14), we know that (12) is decreasing in 𝛾 for
+0 < 𝛾 <
+√︂ 𝑐𝑔
+𝑐ℎ + ℙ(𝑈𝑋>𝜏2)
+Var(𝐻)−𝔼[𝑈𝑋 1 {𝑈𝑋≤𝜏2 }]. Thus, we have that
+𝛾∗(𝜏) = min
+(√︄
+𝑐𝑔/𝑐ℎ + ℙ ( 𝑈𝑋 > 𝜏2) (Var(𝐻)− 𝔼[𝑈𝑋 1 { 𝑈𝑋 ≤ 𝜏2} ]) + , 1 𝜏 ) .
+Plugging into the original objective 𝐽(𝜏,𝛾∗(𝜏)) and minimizing over 𝜏 yields the solution. □
+C.3. Proof of Proposition 4
+Proof. Since Error𝑇(𝜋) is monotone in 𝑇 for all 𝜋, we should first set 𝑇 stop to be the largest 𝑇 for which
+the constraint holds. This value is
+𝑇 stop =
+⌊ 𝐵
+𝑐ℎ𝑝+𝑐𝑔
+⌋
+.
+Plugging this into the objective yields
+1⌊
+𝐵
+𝑐ℎ𝑝+𝑐𝑔
+⌋
+(
+Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 1 𝑝 𝔼 [ (𝐻−𝐺)2]) .
+This is a complicated optimization problem because of the floor function, and cannot be solved
+by setting the gradient to zero. We will begin by searching over all values of 𝑝 ∈(0, 1] for which
+𝐵
+𝑐ℎ𝑝+𝑐𝑔 = 𝑘 for 𝑘 ∈ ℕ+, i.e., 𝑝 ∈
+{
+𝐵−𝑘𝑐𝑔
+𝑘𝑐ℎ : 𝑘 ∈{⌈𝐵/(𝑐ℎ +𝑐𝑔)⌉,...,⌊𝐵/𝑐𝑔⌋}
+}
+. In terms of 𝑘, and denoting
+𝐸 = 𝔼[(𝐻−𝐺)2] and 𝑉 = Var(𝐻)− 𝔼[(𝐻−𝐺)2], the objective then becomes
+1
+𝑘
+(
+𝑉 + 𝑘𝑐ℎ
+𝐵−𝑘𝑐𝑔
+𝐸
+)
+= 1 𝑘𝑉 + 𝑐ℎ 𝐵−𝑘𝑐𝑔 𝐸.
+Ignoring the discreteness of 𝑘, in the case that 𝑝∗∈(0, 1) we can set the derivative to zero, getting
+𝑐𝑔𝑐ℎ
+(𝐵−𝑘𝑐𝑔)2 𝐸 = 1 𝑘2 𝑉
+⇐⇒𝑘2𝑐𝑔𝑐ℎ 𝐸 𝑉 = (𝐵−𝑘𝑐𝑔)2
+⇐⇒𝑘2
+(
+𝑐2 𝑔 −𝑐𝑔𝑐ℎ 𝐸 𝑉 ) − 2𝑘𝑐𝑔𝐵+𝐵2 = 0
+The positive solution to this quadratic is
+𝑘 =
+2𝑐𝑔𝐵+
+√︃
+4𝑐2 𝑔𝐵2 − 4𝐵2 ( 𝑐2 𝑔 −𝑐𝑔𝑐ℎ 𝐸 𝑉 )
+2 ( 𝑐2 𝑔 −𝑐𝑔𝑐ℎ 𝐸 𝑉 ) = 𝐵
+1 +
+√︃
+𝑐ℎ
+𝑐𝑔
+𝐸
+𝑉
+𝑐𝑔 −𝑐ℎ 𝐸 𝑉 .
+26
+Cost-Optimal Active AI Model Evaluation
+Thus, the optimal 𝑘∗ solves the following optimization problem:
+𝑘∗ = argmin
+𝑘∈
+
+
+ 𝐵 1+
+√︂
+𝑐ℎ𝑐𝑔 𝐸 𝑉
+𝑐𝑔−𝑐ℎ 𝐸 𝑉
+ ,  𝐵 1+
+√︂
+𝑐ℎ𝑐𝑔 𝐸 𝑉
+𝑐𝑔−𝑐ℎ 𝐸 𝑉
+  
+1
+𝑘𝑉 + 𝑐ℎ 𝐵−𝑘𝑐𝑔 𝐸,
+And the optimal 𝑝∗ is either
+𝑝∗ = 𝐵−𝑘∗𝑐𝑔
+𝑘∗𝑐ℎ
+or the boundary solution 𝑝∗ = 1. To disambiguate between the two, we can directly compute the
+objective value for each. □
+C.4. Proof of Proposition 5
+Proof. The asymptotic normality statement can be read off as a simplified version of Theorem 1
+from [32]. The second part follows because if 𝑍 ∼N(0, Σ∗), then ∥𝑍∥2 2 = ∥(𝑉∗)−1/2𝑍∥2 2, where𝑉∗ is the
+eigenvector matrix of Σ∗ (since (𝑉∗)−1/2 is unitary). Thus, taking Λ∗ to be the (diagonal) eigenvalue
+matrix of Σ∗ and defining we have that ∥𝑍∥2 2 d = ∥Λ𝑍′∥2 2, where 𝑍′∼ ℕ(0, I𝑑). Since ∥Λ𝑍′∥2 2 = 𝑑˝ 𝑗=1 𝜆𝑗(𝑍′ 𝑗)2,
+and 𝑍′ 𝑗 i.i.d.∼ 𝜒2 1, the result is proven. □
+C.5. Proof of Proposition 6
+Proof. Following the simplification of Problem (5), our problem is equivalent to minimizing the
+following objective:
+(𝑐ℎ𝔼[𝜋(𝑋)]+𝑐𝑔) Tr(Σ∗). (15)
+Expanding out Σ∗, we can write
+Tr(Σ∗) = Tr
+(
+𝑊−1 𝜃∗ Var
+(
+∇ℓ𝑔 𝜃∗ + ( ∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗ ) 𝜉 𝜋(𝑋) ) 𝑊−1 𝜃∗ )
+Expanding out the variance gives
+Var
+(
+∇ℓ𝑔 𝜃∗ + ( ∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗ ) 𝜉 𝜋(𝑋) )
+=𝔼
+[(
+∇ℓ𝑔 𝜃∗ + ( ∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗ ) 𝜉 𝜋(𝑋) ) ( ∇ℓ𝑔 𝜃∗ + ( ∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗ ) 𝜉 𝜋(𝑋) )⊤] − 𝔼[∇ℓ𝜃∗]𝔼[∇ℓ𝜃∗]⊤.
+Expanding out the squared term yields
+𝔼
+[(
+∇ℓ𝑔 𝜃∗ + ( ∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗ ) 𝜉 𝜋(𝑋) ) ( ∇ℓ𝑔 𝜃∗ + ( ∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗ ) 𝜉 𝜋(𝑋) )⊤]
+= 𝔼
+[
+∇ℓ𝑔 𝜃∗(∇ℓ𝑔 𝜃∗)⊤]
++ 𝔼
+[ 𝜉
+𝜋(𝑋)
+(
+∇ℓ𝑔 𝜃∗
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)⊤
++
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)
+(∇ℓ𝑔 𝜃∗)⊤
+)]
++ 𝔼
+[((
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+) 𝜉
+𝜋(𝑋)
+) ((
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+) 𝜉
+𝜋(𝑋)
+)⊤]
+= 𝔼
+[
+∇ℓ𝑔 𝜃∗(∇ℓ𝑔 𝜃∗)⊤]
++ 𝔼
+[
+∇ℓ𝑔 𝜃∗
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)⊤
++
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)
+(∇ℓ𝑔 𝜃∗)⊤
+]
++ 𝔼
+[ 1
+𝜋(𝑋)
+((
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)) ((
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+))⊤]
+.
+27
+Cost-Optimal Active AI Model Evaluation
+Thus, by the linearity of the Tr operator, we can rewrite the trace as Tr(Σ∗) = 𝔼 [ 𝑀 𝜋(𝑋) ] +𝐶, where
+𝑀 = Tr
+(
+𝑊−1 𝜃∗
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+) (
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)⊤
+𝑊−1 𝜃∗
+)
+and 𝐶 is
+Tr
+(
+𝑊−1 𝜃∗
+(
+𝔼
+[
+∇ℓ𝑔 𝜃∗(∇ℓ𝑔 𝜃∗)⊤+∇ℓ𝑔 𝜃∗
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)⊤
++
+(
+∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗
+)
+(∇ℓ𝑔 𝜃∗)⊤
+]
+− 𝔼[∇ℓ𝜃∗]𝔼[∇ℓ𝜃∗]⊤
+)
+𝑊−1 𝜃∗
+)
+= Tr
+(
+𝑊−1 𝜃∗
+(
+𝔼
+[
+∇ℓ𝑔 𝜃∗(∇ℓ𝜃∗)⊤+(∇ℓ𝜃∗ −∇ℓ𝑔 𝜃∗)(∇ℓ𝑔 𝜃∗)⊤] − 𝔼[∇ℓ𝜃∗]𝔼[∇ℓ𝜃∗]⊤ ) 𝑊−1 𝜃∗ ) .
+Returning to the objective, and excluding factors that do not depend on 𝜋, we can write it now as
+(𝑐ℎ𝔼[𝜋(𝑋)]+𝑐𝑔)
+(
+𝔼
+[ 𝑀
+𝜋(𝑋)
+]
++𝐶
+)
+∝𝜋 (𝑐ℎ𝔼[𝜋(𝑋)]+𝑐𝑔)𝔼
+[ 𝑀
+𝜋(𝑋)
+]
++𝑐ℎ𝔼[𝜋(𝑋)]𝐶.
+In discrete form, following Propostion 2, this is equivalent to
+(𝑐ℎ𝑝⊤𝑃+𝑐𝑔)𝔼
+[ 𝑀
+𝑝⊤𝐼
+]
++𝑐ℎ𝑝⊤𝑃𝐶.
+Taking the derivative with respect to 𝑝 and setting it to zero coordinatewise yields
+𝑐ℎ𝑃𝑥𝔼
+[ 𝑀
+𝑝⊤𝐼
+]
++𝑐ℎ𝑃𝑥𝐶 = (𝑐ℎ𝑝⊤𝑃+𝑐𝑔)𝔼 [𝑀𝐼𝑥],
+and thus,
+𝑝𝑥 =
+vu√(𝑐ℎ𝑝⊤𝑃+𝑐𝑔)𝔼 [𝑀 | 𝑋 = 𝑥]
+𝑐ℎ𝔼
+[
+𝑀
+𝑝⊤𝐼
+]
++𝑐ℎ𝐶
+∝𝑥
+√︁
+𝔼 [𝑀 | 𝑋 = 𝑥] =
+√︁
+𝑈(𝑥).
+Plugging 𝜋(𝑥) = 𝛾
+√︁
+𝔼 [𝑀 | 𝑋 = 𝑥] back into (15) gives the one-dimensional objective
+𝑐𝑔
+𝛾 𝔼
+[
+𝑀√︁
+𝔼 [𝑀 | 𝑋 = 𝑥]
+]
++𝑐ℎ𝛾𝔼[
+√︁
+𝔼 [𝑀 | 𝑋 = 𝑥]]𝐶.
+The tower property gives us that 𝔼
+[
+𝑀√
+𝔼[𝑀|𝑋=𝑥]
+]
+= 𝔼
+[√︁
+𝔼 [𝑀 | 𝑋 = 𝑥]
+]
+, yielding the objective
+𝑐𝑔
+𝛾 𝔼
+[√︁
+𝔼 [𝑀 | 𝑋 = 𝑥]
+]
++𝑐ℎ𝛾𝔼[
+√︁
+𝔼 [𝑀 | 𝑋 = 𝑥]]𝐶,
+which is equivalent to minimizing
+𝑐𝑔
+𝛾 +𝑐ℎ𝛾𝐶.
+The solution to this problem is
+𝛾∗ =
+√︄
+𝑐𝑔
+𝑐ℎ
+· 1 𝐶.
+□
+28
+Cost-Optimal Active AI Model Evaluation
+C.6. Proof of Proposition 8
+Proof. Following the derivation in Section B.1, we have that for any 𝜋
+Var(Δ𝜋) = Var(𝐻)− 𝔼[(𝐻−𝐺)2]+ 𝔼
+[
+(𝐻−𝐺)2 1 𝜋(𝑋) ] .
+We then immediately get that
+Var(Δ ˜𝜋)− Var(Δ𝜋∗ ) = 𝔼 [(𝐻−𝐺)2
+˜𝜋(𝑋) −(𝐻−𝐺)2 𝜋∗(𝑋) ] ≤ 𝑏𝔼 [ 1 ˜𝜋(𝑋)− 1 𝜋∗(𝑋) ] ≤ 𝑏𝛿.
+□
+C.7. Proof of Corollary 9
+Proof. Since
+˜𝜋(𝑥) = (𝛾∗+𝛿𝛾) √︁ 𝑈(𝑥)+𝛿𝑈(𝑥),
+we have 1
+˜𝜋(𝑥) = 1 (𝛾∗+𝛿𝛾) √︁ 𝑈(𝑥)+𝛿𝑈(𝑥) = 1 𝛾∗√︁ 𝑈(𝑥) 1( 1 + 𝛿𝛾 𝛾∗ ) √︃ 1 + 𝛿𝑈(𝑥) 𝑈(𝑥) .
+A first-order Taylor expansion yields
+1(
+1 +
+𝛿𝛾
+𝛾∗
+) √︃
+1 + 𝛿𝑈(𝑥) 𝑈(𝑥)
+= 1 −
+𝛿𝛾
+𝛾∗ − 1 2 𝛿𝑈(𝑥) 𝑈(𝑥) +𝑜 ( 𝛿𝛾, 𝛿𝑈(𝑥) 𝑈(𝑥) ) .
+Thus,
+1
+˜𝜋(𝑥)− 1 𝜋∗(𝑥) = −𝛿𝛾 (𝛾∗)2√︁ 𝑈(𝑥) − 1 2𝛾∗ 𝛿𝑈(𝑥) 𝑈(𝑥)3/2 +𝑜 ( 𝛿𝛾, 𝛿𝑈(𝑥) 𝑈(𝑥) ) .
+Ignoring second-order terms, since 𝑈(𝑥)≥ 𝜖 almost surely, we have
+ 1 ˜𝜋(𝑥)− 1 𝜋∗(𝑥)  ≤ |𝛿𝛾| (𝛾∗)2√𝜖 + 1 2𝛾∗𝜖3/2 |𝛿𝑈(𝑥)|.
+Taking the expectation and using linearity,
+𝔼
+[ 1
+˜𝜋(𝑋)− 1 𝜋∗(𝑋) ] ≤ |𝛿𝛾| (𝛾∗)2√𝜖 + 1 2𝛾∗𝜖3/2 𝔼[|𝛿𝑈(𝑋)|].
+Plugging this bound into the initial inequality for Var(Δ ˜𝜋) completes the proof:
+Var(Δ ˜𝜋)− Var(Δ𝜋∗ )≤ 𝑏 ( |𝛿𝛾| (𝛾∗)2√𝜖 + 1 2𝛾∗𝜖3/2 𝔼[|𝛿𝑈(𝑋)|] ) .
+□
+C.8. Proof of Proposition 10
+Proof. We will borrow notation from the proof of Proposition 2, and express all quantities in vector
+form. The optimization problem in (8) only depends on 𝑄 through the likelihood ratio, 𝑑𝑃 𝑑𝑄 = 𝑟 ∈ ℝ|X| >0 ,
+and 𝑄,𝑃 are absolutely continuous with respect to one another. So, we will learn 𝑟 and then calculate
+𝑄∗ = 𝑃/𝑟.
+29
+Cost-Optimal Active AI Model Evaluation
+Ignoring terms that do not depend on 𝑟, the problem in (8) can be rewritten as
+minimize
+𝑟∈ℝ|X| >0
+𝑟⊤𝔼𝑃
+[
+𝐼
+(
+𝐻2 +
+( 1
+𝜋(𝑋)− 1
+)
+(𝐻−𝐺)2
+)]
+subject to (1/𝑟)⊤𝑃 = 1.
+Forming the Lagrangian,
+L(𝑟,𝜆) = 𝑟⊤𝔼𝑃
+[
+𝐼
+(
+𝐻2 +
+( 1
+𝜋(𝑋)− 1
+)
+(𝐻−𝐺)2
+)]
++𝜆((1/𝑟)⊤𝑃− 1).
+Taking the gradient gives
+∇𝑟L(𝑟,𝜆) = 𝔼𝑃
+[
+𝐼
+(
+𝐻2 +
+( 1
+𝜋(𝑋)− 1
+)
+(𝐻−𝐺)2
+)]
+−𝜆𝑃/(𝑟2),
+and setting it to zero yields
+𝑟∗ 𝑥 ∝𝑥
+vu√ 1
+𝔼𝑃
+[(
+𝐻2 +
+(
+1
+𝜋(𝑋) − 1
+)
+(𝐻−𝐺)2
+) 𝑋 = 𝑥 ] =
+√︄
+1
+𝜈𝑥
+.
+To ensure the proper normalization, we set
+𝑟∗ 𝑥 =
+√𝜈⊤𝑃√𝜈𝑥 .
+Thus, 𝑄∗(𝑥) = 𝑃/𝑟∗ =
+√𝜈𝑥𝑃𝑥
+√𝜈⊤𝑃 . □
+D. Additional empirical results
+D.1. Bernoulli data
+0.00 0.05 0.10 0.15 0.20 0.25
+Var(U)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0ErrorRatio( active, random)
+MSE(H, G) = 0.1, cg/ch = 10 2 
+0.00 0.05 0.10 0.15 0.20 0.25
+Var(U)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0ErrorRatio( active, random)
+MSE(H, G) = 0.2, cg/ch = 10 2 
+0.00 0.05 0.10 0.15 0.20 0.25
+Var(U)
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0ErrorRatio( active, random)
+MSE(H, G) = 0.3, cg/ch = 10 2 
+Var(H)
+0.1
+0.15
+0.2
+0.25
+Figure 4 | Results on the Bernoulli data (§3.3) for 𝜋active vs. 𝜋random while varying MSE(𝐻,𝐺) and
+Var(𝑈). As in Figure 1, each line plots a different value of Var(𝐻), where we choose values that are
+representative of low, medium, or high variance settings compared to MSE(𝐻,𝐺).
+Figure 4 provides results for the Bernoulli data setting in Section 3.3 when comparing𝜋active to𝜋random.
+Recall that here the results differ from comparing to 𝜋base only when MSE(𝐻,𝐺) < 𝑐ℎ 𝑐ℎ+𝑐𝑔 Var(𝐻), as
+otherwise the optimal sampling rate for 𝜋random is simply 𝑝∗ = 1.
+30
+Cost-Optimal Active AI Model Evaluation
+D.1.1. On the error ratio lower bound
+It is interesting to observe that ErrorRatio(𝜋active,𝜋base) is lower-bounded in the Bernoulli data setting
+at a value close to MSE(𝐻,𝐺). To see why, we note that the lowest value of ErrorRatio(𝜋active,𝜋base) is
+obtained when 𝑈 is maximum variance—which is achieved when 𝑈 is a binary random variable that
+is 1 when 𝐺 ≠ 𝐻, and 0 otherwise. Recall that in the Bernoulli data setting both 𝐻 and 𝐺 are binary,
+and MSE(𝐻,𝐺) = ℙ(𝐻 ≠ 𝐺). We can then compute ErrorRatio(𝜋active,𝜋base) after optimizing over 𝜏 as
+approaching
+min '›
+«
+(
+𝛾MSE(𝐻,𝐺)+
+𝑐𝑔
+𝑐ℎ
+) (
+1 +( 1 𝛾 − 1) MSE(𝐻,𝐺) Var(𝐻)
+)
+MSE(𝐻,𝐺)+
+𝑐𝑔
+𝑐ℎ
+“ﬁ
+‹
+where 𝛾 =
+√︄
+𝑐𝑔/𝑐ℎ
+(Var(𝐻)− MSE(𝐻,𝐺))+
+.
+Note that we have the first quantity only when MSE(𝐻,𝐺)≤ Var(𝐻)+𝑐𝑔/𝑐ℎ.
+Derivation. When 𝑈 → 1 {𝐻 ≠ 𝐺}∈{0, 1}, from Proposition (2) 𝜋active approaches either
+𝜋clip (𝑥,𝜏 = 1) =
+{
+𝛾∗(1) if ℎ(𝑥) ≠ 𝑔(𝑥)
+0 otherwise or 𝜋clip (𝑥,𝜏 = 0) =
+{
+1 if ℎ(𝑥) ≠ 𝑔(𝑥)
+0 otherwise
+where 𝛾∗(1) =
+√︃
+𝑐𝑔/𝑐ℎ
+(Var(𝐻)−MSE(𝐻,𝐺))+ . Plugging these values into the optimization over 𝜏 ∈{0, 1},
+𝜏∗ = argmin
+𝜏∈{0,1}
+(
+𝑐ℎ𝔼[𝜋clip (𝑥; 𝜏)]+𝑐𝑔
+) ( Var(𝐻)+ 𝔼 [ 𝑈 ( 𝜋clip (𝑥; 𝜏)−1 − 1 )]) ,
+at 𝜏 = 1 we get
+(
+𝑐ℎ𝛾∗(1)MSE(𝐻,𝐺)+𝑐𝑔 ) ( Var(𝐻)+ ( 1 𝛾∗(1)− 1 ) MSE(𝐻,𝐺) ) ,
+and at 𝜏 = 0 we get
+(𝑐ℎMSE(𝐻,𝐺)+𝑐𝑔)Var(𝐻),
+so the optimal 𝜏∗ is the smaller of the two. Dividing each by 𝑐ℎVar(𝐻) and taking the minimum gives
+the result for ErrorRatio(𝜋active,𝜋base). □
+A similar calculation can also be made for ErrorRatio(𝜋active,𝜋random), with different bounds for when
+MSE(𝐻,𝐺)≤ Var(𝐻)−
+𝑐𝑔
+𝑐ℎ and/or MSE(𝐻,𝐺)≤ 𝑐ℎ 𝑐𝑔+𝑐ℎ Var(𝐻) (i.e., both conditions, one or the other
+condition, or neither condition).
+D.2. Real data
+We provide experimental results on two additional datasets:
+ImageNet. The ImageNet dataset [10] categorizes input images into one of 1000 classes. Our goal is
+to evaluate the accuracy 𝔼[𝐻] of a pretrained ResNet model [17], where 𝐻 is the binary indicator of
+whether the model’s prediction matches the human label for a given image 𝑋. 𝐺 is the softmax value
+the model assigns to its predicted class. 𝑈 is computed as 𝐺(1 −𝐺).
+Seahorse. The Seahorse dataset [9] focuses on multilingual summarization. We focus on the
+“attribution to the source document” metric for summaries produced by a finetuned 13B parameter
+31
+Cost-Optimal Active AI Model Evaluation
+0 100 200 300 400 500
+Budget
+0
+1
+2
+3
+4
+5
+6
+7
+8Squared Error
+×10 4
+0 100 200 300 400 500
+Budget
+0
+100
+200
+300
+400
+500
+600
+700Mean Effective Budget
+2 3 4 5 6 7
+Mean Squared Error ×10 4
+0
+100
+200
+300
+400
+500
+600Mean Cost Savings
+Baseline
+Random
+Active
+Oracle
+ImageNet: Burn-in
+0 100 200 300 400 500
+Budget
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Squared Error
+×10 3
+0 100 200 300 400 500
+Budget
+0
+100
+200
+300
+400
+500
+600Mean Effective Budget
+0.2 0.4 0.6 0.8 1.0
+Mean Squared Error ×10 3
+0
+50
+100
+150
+200
+250
+300
+350Mean Cost Savings
+Baseline
+Random
+Active
+Oracle
+Seahorse: Burn-in
+Figure 5 | Results on the ImageNet and Seahorse datasets using 200 examples as a burn-in (approach
+A2 in Section 4). The budget on the x-axis reflects “additional” budget usedafterthe burn-in examples.
+mT5 model [30]. 𝐻 comes from human ratings. 𝐺 is the probability score from a finetuned mT5-XXL
+autorater model assessing attribution.2 𝑈 is computed as 𝐺(1 −𝐺).
+Results are shown in Figure 5, with similar takeaways as the other burn-in (approach A2) experiments
+in Section 4.3. For ImageNet, both 𝜋active and 𝜋random substantially outperform 𝜋base; however, the
+estimated 𝜋active still leaves a significant amount of headroom behind with respect to the oracle active
+policy, and has comparable performance to 𝜋random. The Seahorse dataset is an interesting case where
+the weak rater 𝐺 is simply not that good, even conditionally. This results in small (but still positive)
+gains for both the active and random policies—even when 𝜋active uses oracle parameters.
+E. Implementation details
+All real data experiments in this paper were performed retrospectively with 𝐺 and 𝐻 computed once
+offline for all inputs 𝑥 in each dataset. Pretrained models and labels for 𝐺 and 𝐻, respectively, were
+used for all datasets except Chatbot Arena (Section 4). All subsequent experiments for active sampling
+were then performed on CPU resources with 32GB of RAM.
+For the Chatbot Arena dataset, we sampled responses from Gemini 1.5 Flash [14] using an adapted
+version of the Chatbot Arena auto-eval prompt.3 Below is an example prompt. Color is added for
+clarity. Ten responses from Gemini 1.5 Flash are then sampled, with five responses using the same
+prompt with the order of A and B flipped. The final label is taken as the majority vote.
+2This checkpoint is available at
+https://huggingface.co/collections/google/seahorse-release-6543b0c06d87d83c6d24193b
+3https://github.com/lm-sys/arena-hard-auto/blob/main/config/judge_config.yaml
+32
+Cost-Optimal Active AI Model Evaluation
+Please act as an impartial judge and evaluate the quality of the responses provided by two
+AI Assistants to the user prompt displayed below. You will be given Assistant A’s answer and
+Assistant B’s answer. Your job is to evaluate which assistant’s answer is better.
+When evaluating the assistants’ answers, first identify any mistakes or inaccurate in-
+formation. Next, consider if the assistant’s answers are helpful, relevant, and concise. Helpful
+means the answer correctly responds to the prompt or follows the instructions. Note that
+when the user prompt has any ambiguity or more than one interpretation, it is more helpful
+and appropriate to ask for clarifications or more information from the user than providing an
+answer based on assumptions. Relevant means all parts of the response closely connect or are
+appropriate to what is being asked. Concise means the response is clear and not verbose or
+excessive. Then consider the creativity and novelty of the assistant’s answers when needed.
+Finally, identify any missing important information in the assistants’ answers that would be
+beneficial to include when responding to the user prompt.
+<|User Prompt|>
+make a haiku on bacon the food
+<|The End of User Prompt|>
+<|The Start of Assistant A’s Answer|>
+Crisp strips of delight,
+Sizzling dance, morning’s first light,
+Bacon whispers, "Bite."
+<|The End of Assistant A’s Answer|>
+<|The Start of Assistant B’s Answer|>
+Here is a haiku about bacon:
+Sizzling in pan
+Savory salty bacon strips
+Crispy delight yum
+<|The End of Assistant B’s Answer|>
+Is the higher quality response:
+(A) Assistant A is better
+(B) Assistant B is better
+Please answer with either (A) or (B).
+For𝐺, we finetune Gemma-3 4B for two hours on TPUv3 resources. The same prompt is used, however,
+we maximize the log-likelihood of the target Gemini-based answer used for 𝐻 instead of sampling.
+Early stopping is done based on the validation loss at predicting 𝐻 using a held-out split of the training
+data (recall that the training data is composed of other model comparisons from the Chatbot Arena
+dataset that are distinct from the one on which we evaluate our annotation policies).
+33

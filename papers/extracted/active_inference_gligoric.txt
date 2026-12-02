@@ -1,0 +1,2125 @@
+Efficient Evaluation of LLM Performance with
+Statistical Guarantees
+Skyler Wu
+Department of Statistics
+Stanford University
+skylerw@stanford.edu
+Yash Nair
+Department of Statistics
+Stanford University
+yashnair@stanford.edu
+Emmanuel J. Candès
+Department of Statistics
+Stanford University
+candes@stanford.edu
+Abstract
+Exhaustively evaluating many large language models (LLMs) on a large suite of
+benchmarks is expensive. We cast benchmarking as finite-population inference and,
+under a fixed query budget, seek tight confidence intervals (CIs) for model accuracy
+with asymptotic frequentist coverage. We propose Factorized Active Querying
+(FAQ), which (a) leverages historical information through a Bayesian factor model;
+(b) adaptively selects questions using a hybrid variance-reduction/active-learning
+sampling policy; and (c) maintains validity through Pro-Active Inference—a finite-
+population extension of active inference [Zrnic and Candès, 2024] that enables
+direct question selection while preserving asymptotic frequentist coverage. In
+our experiments, FAQ delivers up to 5× effective sample size gains over strong
+baselines on two benchmark suites, across varying historical-data missingness
+levels, with negligible computational overhead: this means that it matches the CI
+width of uniform sampling while using up to 5× fewer queries. We release our
+source code and our curated datasets to support reproducibility and future research.
+1 Introduction
+Motivation Large language models (LLMs) are rapidly moving from research demos to deployed
+systems in domains such as healthcare, law, and education [Chen et al., 2024, Li et al., 2023, Dehghani
+et al., 2025, Kasneci et al., 2023, Artsi et al., 2025, Achiam et al., 2023]. As adoption grows, so
+does the number of candidate models organizations must evaluate and monitor. This scale is visible
+in public ecosystems: HuggingFace hosts at least 1.86M models, including 300K+ tagged as text-
+generation—many of them fine-tuned variants of certain base models [Laufer et al., 2025]. Indeed,
+private institutions may maintain hundreds to thousands of internal variants, each exhibiting their
+own query-dependent strengths and weaknesses. As post-training becomes cheaper, the number of
+viable candidate models per deployment decision will only grow.
+A common practice is to evaluate candidate models’ performances on finite, curated benchmark suites.
+Such suites increasingly include questions that (a) require expensive domain-expert adjudication
+[Szymanski et al., 2025, Li et al., 2025, Enguehard et al., 2025, Croxford et al., 2025]; (b) involve
+multi-turn interactions (e.g., helpfulness and safety) [He et al., 2024, Kwan et al., 2024]; and/or (c)
+demand long-form reasoning with verification [Bai et al., 2024, Ding et al., 2025]. With tens of
+thousands of questions (e.g., 12K on MMLU-Pro [Wang et al., 2024]), and hundreds to thousands of
+candidate models, exhaustively evaluating every model on every question is expensive in API costs,
+40th Conference on Neural Information Processing Systems (NeurIPS 2026).
+arXiv:2601.20251v4  [stat.ML]  29 Oct 2026
+runtime, and expert annotation [Zhou et al., 2025].1 In practice, organizations may instead resort to
+“vibes"-based judgments on ad-hoc subsets [Mazzoni and Sharma, 2025].
+Meanwhile, many organizations have access to historical performance data—from prior benchmark
+runs (e.g., the Open LLM Leaderboard [Fourrier et al., 2024]) and/or production evaluation pipelines.
+As we show, this data can be leveraged to make model evaluation substantially faster and cheaper.
+Problem description Consider a benchmark suite of Nq evaluation units—questions, tasks, or
+trajectories—viewed as a fixed finite population. For a new model, let zj ∈ {0, 1} indicate whether it
+succeeds on unit j. We wish to estimate the model’s accuracy over the entire finite evaluation bank:
+θ := 1 Nq ∑Nq j=1 zj ∈ [0, 1].
+We also assume access to historical data H ∈ {0, 1, NA}Nold×Nq from Nold prior models (e.g.,
+previously benchmarked and/or observed in deployment), potentially with many missing entries (i.e.,
+NA) due to resource and deployment constraints. Here, Hij records historical model i’s outcome on
+question j: 1 for correct, 0 for incorrect, and NA for unobserved. Given a new model and budget
+nb, the problem is: how should we adaptively select which nb questions to query so as to construct
+a confidence interval (CI) for θ that is as narrow as possible, while maintaining asymptotically
+frequentist coverage?
+Here, coverage (say, 95%) means that over repeated runs of the evaluation procedure (i.e., over
+sampling randomness), the reported 95% CI contains the true finite-bank accuracy θ at least 95% of
+the time. This guarantee is crucial for model selection and monitoring: miscalibrated uncertainty can
+lead to systematic overconfidence and poor deployment decisions, and the risk is amplified under
+adaptive evaluation where i.i.d. assumptions and heuristic error bars may fail.
+Our contributions In this paper, we introduce Factorized Active Querying (FAQ), an efficient
+LLM evaluation method that, in our experiments, produces CIs of comparable width using up to 5×
+fewer queries than competitive baselines (including uniform sampling), with little to no additional
+computational cost, while maintaining asymptotic frequentist coverage. FAQ has three components
+(see Figure 1 for a full schematic):
+(a) A Bayesian factor model that extracts information from partially-observed historical data.
+(b) A hybrid sampling policy combining variance reduction and active learning.
+(c) An asymptotic-coverage-preserving finite-population extension of active inference [Zrnic
+and Candès, 2024], which we call Pro-Active Inference (PAI). Unlike active inference, PAI
+directly selects the next question to query in a data-adaptive manner, rather than rigidly
+proceeding according to a fixed ordering and only making label/skip decisions.
+FAQ is designed for repeated evaluation settings, where organizations must compare many candidate
+or deployed model variants on massive fixed benchmark suites. One group of intended users would
+be frontier labs monitoring checkpoints (e.g, fine-tunes, distillations, and/or quantized variants).
+However, a much larger set of organizations whom FAQ is designed for are those performing
+evaluations who might not be the same ones conducting large-scale pre/post-training. Examples
+include domain-specific teams (e.g., legal, medical, or scientific organizations), benchmark creators
+and leaderboard services, and safety/governance teams evaluating many candidate models via paid
+APIs. In such settings, repeated model evaluation itself can be a meaningful bottleneck in cost (e.g.,
+one evaluation of HELM can cost $9,337 in API credits, see [Li et al., 2024]), latency, and throughput,
+especially when tasks require multi-turn interactions, simulation/tool use, long-context reasoning,
+and/or expensive expert verification (e.g., doctors or lawyers).
+We evaluate FAQ on two benchmark suites under varying historical-data missingness and quantify
+the additional gains attributable to PAI. We release our compiled and curated datasets (with 4.4K+
+models and 21.5K+ questions); datasets and code are available at https://github.com/skbwu/e
+fficiently-evaluating-llms.
+1Although we use “questions" throughout for readability, the same finite-bank formulation applies to any suites of interactive
+tasks or trajectories that report task-level success indicators.
+2
+2 Related Work
+Probabilistic factor modeling FAQ is inspired by probabilistic factor modeling [Mnih and
+Salakhutdinov, 2007, Collins et al., 2001, Chen et al., 2023], which assumes a (Bayesian) gen-
+erative factor model for a partially-observed binary matrix—here, the matrix of model-question
+correctness outcomes—and learns low-dimensional latent factors from the data. Joint-estimation
+approaches include [Chen et al., 2019] and [Cui and Xu, 2026], which impose additional constraints to
+support theoretical analysis of latent factor models. Relatedly, Cai et al. [2025] develop a family-aware
+latent-variable model for aggregate LLM benchmark performance, incorporating model metadata and
+benchmark-specific loadings. Importantly, any uncertainty guarantees for these approaches are tied to
+correct specification of the factor model. In contrast, FAQ uses the Bayesian factor model only as
+a mental model to guide adaptive query selection, while delivering asymptotically valid frequentist
+coverage regardless of factor-model fidelity. If the data is well-described by the factor model, FAQ
+automatically adapts and delivers tighter CIs.
+Active statistical inference For model-free asymptotic frequentist coverage, FAQ builds on active
+statistical inference [Zrnic and Candès, 2024, Gligori´c et al., 2025], which uses machine learning
+predictions over unlabeled covariates to adaptively select labels under a fixed budget and construct
+CIs. Our benchmark setting, however, provides no explicit covariates, so we use the factor model
+to construct latent features to guide adaptive query selection. Moreover, unlike sequential active
+inference—which, in a pre-specified “nature’s order" stream, can only make label/skip decisions for
+the next item and enforces the budget constraints only in expectation—PAI/FAQ directly selects the
+next question from the full benchmark bank using all available information and enforces the query
+budget exactly.2
+New Model
+Historical Data PAI Estimator + CI
+(̂u(0),̂Σ(0))
+Initialize 
+(c) Sample question 
+index via It∼qt(⋅)
+(b) Compute qt(⋅)
+from (̂u(t−1),̂Σ(t−1))
+(d) Observe label zIt
+and update (̂u(t),̂Σ(t))
+for t∈[1:nb]:
+(e) Compute 
+̂θnb ±z1−α/2
+̂σnb
+nb
+(a) Fit {ui},{vj}
+ on historical data
+Figure 1: High-level overview of Factorized Active Querying (FAQ). (a) Using partially-observed
+historical outcomes H, we fit historical model and question factors (Eq. 6). For a new model, we
+initialize its latent factor from the historical fit. Then, at each sampling round t, we (b) compute
+the hybrid sampling policy qt(·) from the current factor posterior (Eq. 4), (c) sample a question
+It ∼ qt(·), and (d) update the model factor using the observed outcome zIt (Eqs. 7-8). Finally, we
+(e) output the PAI estimate and confidence interval (Eqs. 2, 9).
+Active learning FAQ draws on Bayesian active learning ideas [c.f. e.g., Settles, 2009, Di Fiore
+et al., 2023, MacKay, 1992, Fedorov, 2013, Schein and Ungar, 2007] to guide question selection. One
+component of our hybrid policy upweights questions predicted (under the factor model) to yield larger
+posterior variance reductions for θ. Because our goal is tight frequentist uncertainty quantification of
+θ, we combine this active-learning component with an oracle-inspired variance-reduction component.
+LLM evaluations FAQ contributes to a growing literature on evaluating LLMs using only a fraction
+of benchmark questions [Hardt, 2025, Zhang et al., 2025, Vivek et al., 2024, Polo et al., 2024, Zhong
+et al., 2025, Li et al., 2024]. However, most of this line of work targets point estimation of accuracy:
+with the exception of a simple AIPW estimator considered in Zhang et al. [2025], none of these
+prior works provide any model-free guarantees—on point estimation or coverage. For example, Li
+et al. [2024] assume a probabilistic model of response correctness given questions, imposing much
+stronger assumptions on the benchmark/outcome-generating process than our fixed-bank, model-free
+setup. Relatedly, Zouhar et al. [2025], Zhou et al. [2025], Perlitz et al. [2024] focus on model
+ranking/selection under limited queries, which is orthogonal to our goal of estimating model accuracy
+2While preparing this camera-ready manuscript, we became aware of Hamilton et al. [2026]’s closely related Active
+Measurement (AM) framework, which also uses online-updated ML predictions to guide adaptive sampling for finite-
+population inference. Unlike AM, however, FAQ additionally incorporates its online-updated factor-model predictions into
+PAI’s regression adjustment, providing another mechanism for variance reduction beyond adaptive query selection.
+3
+with rigorous uncertainty quantification. Perlitz et al. [2024] additionally study benchmark design,
+which is very different from our goal. Closest in spirit to our work is Angelopoulos et al. [2025],
+which uses active inference to reduce the cost of rating LLM outputs; by contrast, we reduce the
+number of inference calls per model. More importantly, Angelopoulos et al. [2025]’s approach
+posits an i.i.d. model for the benchmark data and targets the expected accuracy as judged by a strong
+autorater, whereas we estimate the true, finite-bank accuracy of each LLM without i.i.d. assumptions.
+This distinction is practically important: new models arrive over time and distribution shift is the
+norm, potentially breaking the i.i.d. assumption. By targeting finite-bank accuracy, FAQ provides
+uncertainty quantification that remains meaningful over such drifts. Relatedly, Cowen-Breen et al.
+[2026] develop a statistical framework for LLM evaluation leveraging outputs from multiple cheaper
+models, but do not address adaptive question selection under a fixed evaluation budget. Separately,
+Blackwell et al. [2024] document run-to-run variability in LLM evaluation even at zero temperature
+and with a fixed random seed, highlighting another source of uncertainty in benchmark evaluation.
+Because the above approaches generally target different estimands/tasks—point estimation, rank-
+ing/selection, benchmark design, or superpopulation accuracy—and generally lack model-free cover-
+age guarantees for each model’s finite-bank accuracy, they are not comparable inferential baselines:
+as such, our empirical baselines (c.f. Section 4) comprise procedures that do have such guarantees.
+3 Method
+3.1 Factor Model: Extracting Information from History
+To run FAQ, we require features for models and questions, but the partially-observed historical
+outcome matrix H provides no explicit covariates. Thus, we introduce latent factors—each historical
+model i has ui ∈ Rk and each question j has vj ∈ Rk. We model the likelihood that model i answers
+question j correctly via a logistic link, where σ(·) is the sigmoid function:
+P
+(
+Hij = 1 | {ui′ }Nold i′ =1, {vj′ }Nq j′ =1
+)
+= σ
+(
+u⊤ i vj ) . (1)
+This model is natural for heterogeneous benchmarks, where performance is driven by a small
+number of shared capabilities (e.g., coding, reasoning, and domain knowledge): ui encodes model i’s
+latent proficiencies, vj the capabilities required by question j, and u⊤ i vj their match. The resulting
+probabilistic predictions provide uncertainty over unqueried model-question pairs, which we exploit
+in our hybrid sampling policy. We emphasize that the factor model only serves to improve efficiency:
+our FAQ coverage guarantees are model-free and do not depend on it.
+Fitting on partially-observed historical data We jointly fit the historical model and question
+factors on the observed entries of H by minimizing the masked negative log-likelihood via AdamW
+with weight decay λ: (λ, k) are selected via cross-validation (see Section 4). The full objective is
+given in Appendix A.1.
+Deploying to evaluate a new model At deployment, we fix the historically-learned question factors
+{vj }Nq j=1 as features, since questions do not change across models. For a new model, we initialize
+u ∼ N (ˆu(0), ˆΣ(0)) from the empirical mean and covariance of historical model factors {ui}Nold i=1 .
+The factor model is only a working approximation for querying and prediction, not for Bayesian
+credible intervals: we make no fidelity assumptions. Asymptotic frequentist validity is ensured by
+PAI (Section 3.2).
+Online Laplace updates At round t, after observing zIt , we update u | Ft ≈ N (ˆu(t), ˆΣ(t)) via ˆΣ(t), ˆu(t) ← ModelFactorUpdate(zIt , vIt , ˆu(t−1), ˆΣ(t−1)), a computable Laplace update derived
+and specified in Appendices A.3 and A.2.1. This refines predictions ˆp(t) j = σ(ˆu(t)⊤vj ). We adopt
+this Gaussian approximation for computational tractability, enabling fast, closed-form updates of the
+new model’s latent-factor mean and covariance, which guide our active-learning sampling policy.
+3.2 Pro-Active Inference
+Motivation and desiderata The factor model is only a working model and offers no coverage guar-
+antee. We also make no i.i.d. assumptions on benchmark questions: labels zj are fixed-but-unknown,
+since curated suites often include adversarial/edge cases and need not represent a superpopulation
+4
+of user queries. Thus, we need a model-free inference layer that wraps around the factor model and
+yields valid coverage for the finite-bank estimand θ.
+Sequential active inference [Zrnic and Candès, 2024] provides coverage, but follows nature’s order:
+at time t, one observes only the next item in a fixed stream and can only make a label/skip decision
+via an adaptive Bernoulli policy. If an informative item is skipped, it cannot be revisited. In our
+benchmark-bank setting, by contrast, we have access to the full pool of question factors at each step
+and wish to proactively select the next question, labeling each selected question deterministically.
+These desiderata are important for FAQ because the new model factor u is initialized from historical
+models and may be inaccurate as models evolve. Proactively selecting informative questions early
+accelerates learning of u (Section 3.4), potentially improving subsequent query choices and inference.
+Practically, our desiderata also better match typical evaluation workflows: selecting a budgeted subset
+of questions, rather than streaming through the entire bank with probabilistic labeling decisions.
+Pro-Active Inference estimator Fix a query budget nb. At each round t = 1, . . . , nb, we sample a
+question It ∈ {1, . . . , Nq } from an adaptive distribution qt(·),3 query the new model, and observe
+label zIt ∈ {0, 1}. We define the Pro-Active Inference (PAI) estimator ˆθnb :
+ˆθnb := 1 nb
+nb∑
+t=1
+ϕt, ϕt := 1 Nq
+Nq∑
+j=1
+ˆp(t−1) j + 1 Nq zIt − ˆp(t−1) It qt (It) . (2)
+Here, ˆp(t−1) j := σ ( ˆu(t−1)⊤vj ) and ˆu(t−1) is the current posterior-mean estimate of the new model
+factor. The first term in ϕt is the plug-in factor-model estimate of θ, while the second serves as a
+bias correction. Let Ft−1 := σ({Is, zIs }t−1 s=1). We require ˆp(t−1) j and qt(·) to be Ft−1-measurable:
+depending only on past queries/labels. In Theorem 3.1 (proven in Appendix A.4), we show that
+ˆθnb is unbiased for θ and derive its limiting distribution via a martingale central limit theorem
+(CLT). To formalize asymptotics, we work under a triangular-array setup indexed by m. Specifically,
+we consider a sequence of problems {P (m)}m≥1, in which Nq = N (m) q , nb = n(m) b , and all
+involved quantities—{z1, . . . , zNq }, θ, ˆθnb , {ˆp(t)}0≤t<nb , and {qt(·)}1≤t≤nb —may depend on m.
+For readability, we suppress the superscript (m) in the statement and proof.
+Theorem 3.1. Consider a sequence of problems (indexed by m) such that nb ↑ ∞ as m → ∞
+and nb ≤ Nq for every m. Then (a) ˆθnb is unbiased for θ for every m; and (b) under mild
+regularity conditions (variance stabilization/control and Lindeberg; Assumptions A.1–A.3), ˆθnb obeys √nb(ˆθnb − θ)/ˆσnb d → N (0, 1), where ˆσ2 nb ’s computable closed-form expression is in Appendix A.2.2.
+By Theorem 3.1, it follows that an asymptotic (1 − α)-level CI for θ is [ˆθnb ± z1−α/2(ˆσnb /√nb)].
+For a fixed bank of outcomes (z1, . . . , zNq ), the coverage probability of this interval is
+Psampling
+(
+θ ∈
+[
+ˆθnb ± z1−α/2 ˆσnb √nb
+]
+| z1, . . . , zNq
+)
+,
+where randomness arises solely from adaptive question selection. Although the theorem is stated for
+a sequence of problem instances, we observe a single one in practice. Consequently, Theorem 3.1
+implies that the above CI attains coverage at approximately the nominal level 1 − α for sufficiently
+large problem sizes.4
+3.3 An Oracle-Optimal Sequential Sampling Policy
+In practice, constructing a sequential policy qt(·) that yields narrow CIs is difficult, partly because ˆp(t) j
+evolves over rounds t. We therefore derive guidance from an oracle idealization. For this subsection
+3To support Assumptions A.1–A.2 for Theorem 3.1 we require sampling with replacement. Appendix B discusses how
+ad-hoc without-replacement variants can fail to yield valid coverage.
+4Nonasymptotic confidence intervals can also be constructed using martingale concentration inequalities, but straight-
+forward approaches can be prohibitively conservative. For example, applying Azuma-Hoeffding under our hybrid sampling
+policy (c.f. Section 3.5) with the default uniform-mixing weight of τ = 0.05 and a budget of nb = 1, 200 labels, yields a
+95% confidence interval with half-width approximately 1.57, exceeding the entire parameter range [0, 1]. Sharper, potentially
+variance-adaptive nonasymptotic bounds may be possible, but their development is beyond the scope of this work. We also
+empirically assess FAQ’s finite-budget coverage in Section 5.
+5
+only, assume an oracle superpopulation model: (a) zj ∼ Bern(pj ) independently across questions j;
+(b) the oracle has access to the true, time-invariant {pj }; and (c) the target is θ∗ := N −1 q ∑Nq j=1 pj . As
+a corollary of Theorem 3.1(a), ˆθnb is unbiased for θ∗. A natural direction is to minimize its variance
+in the oracle world (proof in Appendix A.5):5
+Theorem 3.2. In the aforementioned oracle setup, the variance-minimizing policy q∗ t (j) is time-
+independent and uniquely defined by qt(j) ∝
+√
+pj (1 − pj ).
+3.4 An Active-Learning-Driven Sampling Policy
+In practice, we use the factor model to estimate question difficulty as ˆp(t−1) j := σ(ˆu(t−1)⊤vj ). Since
+question factors {vj } are fixed, prediction quality depends on how well we have learned ˆu(t−1)—
+motivating an active-learning component that quickly learns u, but only insofar as it improves
+inference for θ∗. For this subsection only, assume the factor model is correctly specified: (a)
+zj ∼ Bern (pj ) with pj := σ
+(
+u⊤vj ) ; (b) u has a normal prior; and (c) θ∗ is random only through u:6
+θ∗ = 1 Nq
+Nq∑
+j=1
+pj = 1 Nq
+Nq∑
+j=1
+σ
+(
+u⊤vj ) =: g(u).
+Given u | Ft−1 ∼ N
+(
+ˆu(t−1), ˆΣ(t−1)
+)
+, we seek the query that most reduces the posterior variance
+of g(u) (c.f. MacKay [1992]). To obtain a closed-form expression, we approximate the updated
+posterior u | Ft−1, zj as normal and linearize g around ˆu(t−1). Under these approximations, the
+index It that maximally reduces θ∗’s posterior variance is given by It = argmaxj d(t)(j), whose
+computable closed-form expression is presented in Appendix A.2.3 and derived in Appendix A.6.
+3.5 A Practical Hybrid Sampling Policy
+In practice, we trade off exploitation (variance-reduction using the current ˆp(t−1)) and exploration
+(querying informative questions to quickly refine ˆu(t) and hence ˆp(t)). We implement this via a time-
+varying hybrid sampling policy. Inspired by Sections 3.3–3.4, at time t, define unnormalized oracle
+(o) and active-learning (a) scores as follows: s(t) o (j) := √ ˆp(t−1) j (1 − ˆp(t−1) j ), s(t) a (j) := d(t)(j).
+Define Norm(x)(j) = x(j)/ ∑ j′ x(j′). We convert each score to a probability vector via h(t) o =
+Norm(s(t) o ) and h(t) a = Norm(s(t) a ). Given hyperparameters ρ, γ, β0, τ ∈ (0, 1), set mixing weight
+αt = max
+(
+0, 1 − t ρnb
+)
+and tempering exponent βt = β0 min
+(
+1, t γnb
+)
+. We mix the normalized
+scores and apply tempering to form our combined-and-tempered score h(t) cat :
+h(t) cat (j) = ( (1 − αt) h(t) o (j) + αth(t) a (j) )βt . (3)
+Finally, we normalize h(t) cat (·) to be a probability vector and apply τ -uniform mixing to lower-bound
+all sampling probabilities. Our final hybrid policy qt(·) is given by:
+qt(j) = τ Nq + (1 − τ ) Norm(h(t) cat )(j). (4)
+Here, αt sets the exploration-to-exploitation schedule (decaying to 0 after ρnb queries), while βt
+tempers early scores towards near-uniform exploration (i.e., scores closer to each other) and reaches
+β0 after γnb queries. The tempering and τ -mixing ensure that all questions retain nontrivial selection
+probability—supporting Theorem 3.1’s regularity conditions.
+We initialize a new model’s latent factor as u ∼ N (ˆu(0), ˆΣ(0)). For rounds t = 1, . . . , nb, FAQ:
+(a) Updates qt(·) under the current factor-model and samples It ∼ qt(·) (Eq. 4).
+(b) Queries the model to observe zIt .
+5While access to {pj } makes θ known, we wish to find the variance-minimizing policy among estimators of form ˆθnb . 6We emphasize that the factor model is only a mental model that helps us in deriving a reasonable adaptive sampling policy.
+6
+(c) Updates the PAI estimate (Eq. 2)
+(d) Updates (ˆu(t), ˆΣ(t)) (Eqs. 7–8).
+After nb rounds, we estimate the variance and form a CI (Eq. 9). Algorithm 1 gives pseudocode.
+Algorithm 1 Factorized Active Querying
+1: Input: Historical data matrix H, confidence level α, and budget nb
+2: Fit factor model on H to initialize prior N (ˆu(0), ˆΣ(0)) for new model’s latent factor.
+3: for t = 1 to nb do
+4: Compute hybrid probability vector over queries at time t:
+qt(j) = τ Nq + (1 − τ )Norm(h(t) cat)(j),
+where h(t) cat is the tempered convex combination of oracle variance-reduction and active-
+learning-driven policies given in Equation (3).
+5: Sample new index It ∼ qt(·) and query LLM with question It to obtain zIt .
+6: Compute
+ϕt := 1 Nq
+Nq∑
+j=1
+ˆp(t−1) j + 1 Nq · zIt − ˆp(t−1) It qt(It) .
+7: Update factor model prior via
+(ˆu(t), ˆΣ(t)) ← (ModelFactorUpdate(zIt , vIt , ˆu(t−1), ˆΣ(t−1)),
+given in Equations (7)–(8).
+8: end for
+9: Compute the PAI variance estimate given in Equation (9):
+ˆσ2 nb = 1 nbN 2q
+nb∑
+t=1
+(
+zIt − ˆp(t−1) It
+)2
+qt(It)2 − 1 nbN 2q
+nb∑
+t=1
+
+ 1
+nb
+nb∑
+s=1
+zIs
+qs(Is) −
+Nq∑
+j=1
+ˆp(t−1) j
+
+
+2
+,
+using samples {zIt }nb t=1, computed probability vectors {qt(·)}nb t=1, and factor model estimates
+{ˆp(t) j }j∈[Nq ],t∈[0:nb −1].
+10: Return Estimate ˆθnb := 1 nb ∑nb t=1 ϕt and (1 − α)-CI: [ ˆθnb ± z1−α/2 · ˆσnb√nb ] .
+4 Experimental Setup
+Datasets Using the HuggingFace datasets API, we collect per-question 0/1 outcomes for 4.4K
+models from the Open LLM Leaderboard [Fourrier et al., 2024, Myrzakhan et al., 2024]. Each
+model is evaluated on 21.6K questions across six datasets, which we aggregate into two suites: (a)
+MMLU-Pro with 12K questions; and (b) BBH+GPQA+IFEval+MATH+MuSR with 9.5K questions.
+Full dataset citations are in Appendix C. We release our compiled datasets to support future research.
+We focus on these suites because they provide large, reusable model-by-unit outcome matrices;
+interactive agent benchmarks with task-level success outcomes are natural targets for FAQ/PAI, but
+running them at comparable scale would require substantially greater evaluation infrastructure.
+Historical splits and missingness For each suite, we sort models by release date, take the first
+2.2K as historical H and the next 2.2K as new test models. We induce missingness in H by selecting
+nfull-obs fully-observed rows uniformly at random, and independently masking each remaining entry
+with probability 1 − pobs (i.e., MCAR: missing completely at random). Details are in Appendix C.
+Factor model selection For each non-cold-start missingness setting, we split H by rows (models)
+into Htrain (first 80%) and Hval (last 20%). We choose (λ, k) via 5-fold cross-validation on Htrain: (a)
+fit on observed entries (Eq. 6) and evaluate binary prediction accuracy on an MCAR-masked holdout
+set; and (b) apply the 1-SE rule [Friedman et al., 2010].
+7
+0
+2500
+5000
+7500
+10000
+12500
+15000
+Effective Sample Size
+3.57
+4.27
+4.66
+4.89
+5.01
+5.06
+5.07
+5.04
+4.98
+4.91
+2.02 2.04 2.05 2.07 2.08 2.09 2.10 2.11 2.12 2.12
+MMLU-Pro
+0
+2000
+4000
+6000
+8000
+10000
+3.05
+3.60
+3.92
+4.10
+4.21
+4.25
+4.26
+4.24
+4.20
+4.13
+2.27 2.27 2.27 2.27 2.27 2.27 2.27 2.27 2.27 2.27
+BBH+GPQA+IFEval+MATH+MuSR
+500 1000 1500 2000 2500 3000
+Budget (Out of 12032 Total Questions)
+0.9
+1.0
+Coverage
+500 1000 1500 2000 2500
+Budget (Out of 9574 Total Questions)
+0.9
+1.0
+FAQ Best Baseline (Post-hoc Per Budget) Uniform 95% Coverage (Bottom Subplots)
+Figure 2: Evaluating 2.2K LLMs on MMLU-Pro and BBH+GPQA+IFEval+MATH+MuSR
+with fully-observed historical data. (Top Row) Effective sample size (ESS) vs. budget for FAQ, the
+strongest baseline per budget (selected post-hoc, favoring baselines), and uniform sampling. Numbers
+annotate the ESS multiplier relative to uniform sampling. For example, on MMLU-Pro at budget
+1500, an ESS multiplier of 5.01 means FAQ matches uniform sampling’s CI width at budget 7515 (a
+5.01× gain). (Bottom Row) Empirical coverage of the corresponding 95% normal-approximation
+CIs, averaged over 2.2K test models and 100 seeds. Standard errors are shown, but negligible on the
+plot scale. Higher ESS and ESS-multiplier values indicate better performance.
+Budgets and coverage We consider ten evenly-spaced budgets nb ∈ [2.5%, 25%] of the question
+bank and target 95% nominal coverage for all experiments.
+FAQ hyperparameters For each non-cold-start budget/missingness setting, we tune (ρ, γ, β0, τ ) to
+minimize mean CI width on Hval (averaged over 5 seeds), using a factor model refit on all of Htrain.7
+For tuning, we run FAQ for nb rounds per validation model, querying selected questions when labels
+are missing. This mirrors deployment, where tuning expends additional queries on held-out models,
+beyond the reported query budget for evaluating each new model.
+Baselines Let pj be the mean of the observed outcomes in H for question j8, used as a proxy
+for question difficulty. For each budget/missingness setting, we compare against model-assisted,
+design-based AIPW estimators for finite-population inference, using established sequential sampling
+schemes from survey sampling and active inference. Unlike FAQ/PAI, these baselines follow nature’s
+order: questions arrive in a fixed stream and question t is labeled with probability πt(t). Let
+ξt ∼ Bern(πt(t)) indicate labeling. Each baseline uses
+ˆθbase = 1 Nq
+Nq∑
+t=1
+(
+pbase(t) + (zt − pbase(t)) ξt πt(t) ) , (5)
+with baseline predictor pbase(t) ∈ {0, pt}. We consider: (a) πt(t) = nb/Nq (Bernoulli); (b) πt(t) ∝√
+pt(1 − pt) (Neyman); and (c) πt(t) ∝ min(pt, 1 − pt) (c.f. Zrnic and Candès [2024]). For (b)-(c),
+we normalize, apply τ -mixing, and use the budget-stabilization wrapper in Equation 8 of Zrnic and
+Candès [2024]. Note that pbase(t) = 0 and πt(t) = nb/Nq reduces to uniform sampling.
+Traditional active inference ablation Since the baselines above omit the factor model—a core
+component of FAQ—we additionally ablate FAQ to isolate the contribution of PAI and our factor-
+model-guided hybrid sampling policy. We replace PAI and hybrid sampling with Zrnic and Candès
+[2024]’s sequential active inference—keeping the same factor-model predictions ˆp(t) j , using their
+suggested labeling policies (Eqs. 3 and 8 therein), and tuning their τ -mixing parameter (Appendix C).
+Metrics We evaluate (a) coverage and (b) effective sample size (ESS). For each setting, we run 100
+random seeds for each of 2.2K test models. In each seed/model, methods output Wald intervals of
+7On Hval, (β0, τ ) = (1.0, 0.05) is a robust default across budget/missingness settings. (ρ, γ) are more setting-dependent.
+8If question j is never observed in H (e.g., when 0.1% entries in H are observed), we impute pj with H’s global mean.
+8
+the form [ˆθmethod ± 1.96ˆσmethod] (clipped to be in [0, 1]), where ˆσmethod is computed via the method’s
+plug-in variance formula at budget nb. Coverage is computed as the fraction of intervals containing θ,
+averaged over models and seeds. ESS at budget nb is defined as neff := (ˆσ2 uniform/ˆσ2 method)nb, where
+ˆσ2 uniform is the plug-in variance of uniform sampling at the same budget nb. Intuitively, neff is the
+uniform-sampling budget that would yield the same variance as the method at budget nb: thus, larger
+ESS implies stronger performance. We emphasize ESS (over raw interval width) since it directly
+corresponds to query-cost savings: an ESS multiplier of m means matching uniform sampling’s CI
+width with roughly a 1/m fraction of the queries.9
+Good-faith evaluation FAQ is tuned using only historical train/validation data (without access
+to test models). In contrast, to avoid understating baseline performance, we report baselines after
+post-hoc selection: for each budget/dataset/missingness setting, we sweep baseline/ablation vari-
+ants/hyperparameters on the test models (100 seeds) and report the best configuration (averaged
+across seeds), yielding an oracle-style upper bound that favors the baselines.
+Cold-start and cross-suite transfer While FAQ as presented above leverages target-suite historical
+data to fit the factor model, practitioners may ask how it performs on a new benchmark before
+such data have accumulated. We therefore explore a cold-start factor-model experiment on GPQA
+(All), initializing factors via MMLU-Pro transfer: question factors use weighted k-NN over LLM-
+embedding cosine similarities of question text, while model factors come from the MMLU-Pro source
+fit. Because no target-suite historical matrix is available for factor-model selection, we use a fixed a
+priori factor-model configuration. FAQ sampling hyperparameters are tuned analogously on held-out
+validation models and minimizing CI width only. Full details are in Appendix C.
+Hyperparameter search ranges are in Appendix C. Full results (including widths) are in Appendix E.
+5 Empirical Results
+Our primary experiments compare FAQ’s ESS and coverage against uniform sampling and post-
+hoc-selected baselines across two benchmark suites and varying historical-data missingness levels
+(Figures 2–3). We also audit FAQ’s per-model coverage under realistic deployment shifts (Figure 4)
+and explore a cold-start transfer without target-suite historical data for factor-model fitting (Figure
+5). A factor-model-matched active-inference ablation is summarized below, with full results in
+Appendix D. Per setting, one parallelized FAQ run over 2.2K models and 12K questions takes under
+one minute on a single H100 GPU: negligible compared to model inference/evaluation time.10
+Fully-observed historical data With fully-observed H, FAQ achieves: (a) 4–5× higher ESS than
+uniform sampling; (b) 1.8–2.4× higher ESS than the strongest post-hoc baseline; and (c) empirical
+coverage near the 95% target (Figure 2). These gains are stable across budgets and translate to
+roughly proportional query-cost savings. At the smallest budgets, FAQ shows mild ESS degradation
+9As all tested methods are unbiased and asymptotically normal, ESS gains translate into proportional reductions in MSE.
+10Additional exploratory experiments examine structured historical-data missingness, historical-label corruption, and
+sensitivity to factor-model predictive accuracy at selected query budgets (Appendix F). These results further support FAQ’s
+empirical efficiency gains and near-nominal coverage under a range of perturbations.
+1000 2000
+Budget
+0
+2500
+5000
+7500
+10000
+Effective Sample Size
+800 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000
+Budget
+0
+2500
+5000
+7500
+10000
+200 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000
+Budget
+0
+2500
+5000
+7500
+10000
+50 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000
+Budget
+1000
+2000
+3000
+0 Fully-Obs. Rows
+0.1% Obs. Entries
+FAQ Best Baseline Per Budget Uniform
+Figure 3: ESS under missing historical data on BBH+GPQA+IFEval+MATH+MuSR. ESS
+vs. budget across missingness settings (Section 4). Standard errors are shown, but negligible on the
+plot scale. MMLU-Pro and coverage results are in Appendix E.
+9
+2025-01-01 2025-02-01 2025-03-01
+Model Release Date
+0.850
+0.875
+0.900
+0.925
+0.950
+0.975
+1.000
+Coverage (Per Model)
+Per-Model Coverage vs. Model Release Date
+0.2 0.3 0.4 0.5 0.6
+Model Accuracy
+Per-Model Coverage vs. Model Accuracy
+Figure 4: Per-model coverages on BBH+GPQA+IFEval+MATH+MuSR with fully-observed
+historical data at budget 7.5%. Per-model coverages (averaged over 100 seeds) vs. (Left) model
+release date and (Right) true accuracy. Gray dots: individual models; solid-blue curve: locally-
+weighted mean with a K = 501 nearest-neighbor Gaussian kernel; light-blue band: local ±1 SD.
+29 59 89 119 149 178 208 238 268 298
+Budget (Out of 1,192 Total Questions)
+0.8
+1.0
+1.2
+1.4
+ESS Multiplier
+Uniform FAQ Best Baseline (Post-hoc Per Budget)
+Figure 5: Cold-start FAQ on GPQA (All). ESS multipliers relative to uniform sampling across
+budgets for cold-start FAQ with zero target-suite historical data for factor-model fitting vs. strongest
+post-hoc baseline per budget with access to 0.1% target-suite historical data. Standard errors are
+shown, but negligible on the plot scale. Higher ESS-multiplier values indicate better performance.
+and miscoverage under 1%—likely from noisy early factor estimates and less accurate CLT normal
+approximations, respectively.11 Even there, FAQ still considerably outperforms all baselines.
+Partially-observed historical data Since fully-observed history is rarely available at scale, we
+evaluate FAQ under progressively sparser H. Figure 3 shows that even with 12–42% of H observed
+(e.g., nfull-obs ∈ {50, 800} with pobs = 0.1 on remaining rows), FAQ substantially outperforms the
+strongest post-hoc baselines. Even with only 0.1% of historical entries observed, FAQ retains a
+modest but consistent ESS edge (Figure 3, last column) except at the two largest budgets, where noisy
+factors learned under such extreme sparsity can be over-trusted as tempering weakens late-budget.
+Coverage audits under deployment shifts Figure 2 reports coverage aggregated over 2.2K models
+and 100 seeds. For deployment, it is also important that coverage does not vary systematically across
+models—e.g., that it is not driven by “easy" extreme-accuracy models while under-covering moderate,
+high-uncertainty ones. This is especially relevant here because we learn question factors from histori-
+cal data and then freeze them, initializing new model factors from the historical mean/covariance. As
+newer models drift from the historical cohort (e.g., via new architectures or training recipes), these
+factors may become less representative, potentially impacting finite-sample coverage. Consistent
+with PAI’s guarantee of valid coverage for every evaluated model, Figure 4 shows stable coverage
+across model release date and model accuracy, with no systematic deviations.
+Cold-start and cross-suite transfer FAQ, with zero target-suite historical data for factor-model fit-
+ting, achieves ESS multipliers up to 1.32× relative to uniform sampling and outperforms the strongest
+post-hoc selected baselines with access to 0.1% target-suite historical data on 8 of 10 budgets (Figure
+5; coverages in Figure 12). This suggests that cross-benchmark structure transferred through LLM
+embeddings can make FAQ useful even before target-suite history accumulates, providing a natural
+onboarding path for continuous monitoring.
+11Future work could explore t- or bootstrap-calibrated (over the martingale increments) quantiles.
+10
+Active-inference ablation Appendix D compares FAQ to a factor-model-matched sequential active-
+inference ablation. FAQ yields narrower CIs in the low-budget regime most relevant for query-cost
+savings, while the sequential ablation can match or outperform FAQ at larger budgets.
+6 Discussion and Conclusion
+We introduced FAQ, a finite-bank framework for LLM evaluation that, in our experiments, achieves
+up to 5× higher ESS than uniform sampling and 2.4× higher ESS than the strongest baselines,
+with negligible computational overhead and model-free asymptotic frequentist coverage. FAQ
+also supports continuous monitoring: each evaluation leverages accumulated historical data while
+contributing fresh outcomes, making uncertainty-quantified evaluation progressively more cost-
+effective. Although hyperparameter tuning incurs additional query costs on held-out validation
+models (c.f. Section 4), this one-time cost per evaluation setting can be amortized across repeated
+model evaluations. Our empirically robust default of (β0, τ ) = (1.0, 0.05) further reduces the need
+for extensive tuning. This is particularly valuable when repeatedly evaluating model variants (e.g.,
+checkpoints, fine-tunes, distillations, quantizations, or deployed systems) under limited query, latency,
+or adjudication budgets, where even modest per-run savings can compound.
+Our limitations suggest future work. FAQ/PAI offers a framework for statistically rigorous, budget-
+constrained benchmarking: flexible predictions guide query selection, while PAI preserves asymptoti-
+cally valid finite-bank inference. Our simple factor-model instantiation illustrates the core idea, but
+is not fundamental: FAQ’s coverage is model-free, and any probability-outputting predictive model
+and adaptive sampling policy satisfying PAI’s regularity conditions would retain valid coverage.
+Updating question factors after deployment waves, or using drift-aware priors informed by metadata,
+embeddings, or other side information, could improve efficiency without changing validity. For
+example, hierarchical latent-variable models could capture model-family and question-domain effects,
+while more flexible predictors based on Gaussian processes, neural networks, or LLMs could leverage
+additional metadata, question text, and embeddings. In the complete absence of historical data,
+transferable benchmark information, or other predictive side information, FAQ cannot be expected to
+improve upon uniform sampling. Nevertheless, PAI reduces exactly to classical uniform sampling by
+using constant predictions and uniform query probabilities, retaining its inferential guarantees.
+FAQ also applies to any fixed benchmark bank with binary task-completion outcomes, including
+multi-turn or agentic benchmarks summarized by task success rates. Extending FAQ to non-binary
+feedback and batched querying would broaden applicability and parallelize evaluation across adjudi-
+cators/inference workers.
+11
+Acknowledgments and Disclosure of Funding
+We thank Kevin Luo and Joon Lee for their many insightful comments and helpful discussions.
+S.W. and Y.N. were both supported by National Science Foundation Graduate Research Fellowships.
+E.J.C. was supported by the Office of Naval Research grant N000014-20-1-2157. We also gratefully
+acknowledge support from Arena Intelligence’s Academic Partnerships Program. This work used
+Marlowe [Kapfer et al., 2025], Stanford University’s GPU-based Computational Instrument, supported
+by Stanford HAI and Stanford Research Computing. This work also used Stanford University’s
+Sherlock computing cluster. We thank Stanford University and the Stanford Research Computing
+Center for providing the computational resources and support that contributed to these research
+results. We also thank Scott Linderman for access to his H100 GPUs used in some experiments. The
+authors have no competing interests to declare.
+References
+Tijana Zrnic and Emmanuel Candès. Active Statistical Inference. In International Conference on
+Machine Learning, pages 62993–63010. PMLR, 2024.
+Zhiyu Zoey Chen, Jing Ma, Xinlu Zhang, Nan Hao, An Yan, Armineh Nourbakhsh, Xianjun Yang,
+Julian McAuley, Linda Petzold, and William Yang Wang. A Survey on Large Language Models for
+Critical Societal Domains: Finance, Healthcare, and Law. arXiv preprint arXiv:2405.01769, 2024.
+Yinheng Li, Shaofei Wang, Han Ding, and Hang Chen. Large Language Models in Finance: A
+Survey. In Proceedings of the Fourth ACM International Conference on AI in Finance, pages
+374–382, 2023.
+Fatemeh Dehghani, Roya Dehghani, Yazdan Naderzadeh Ardebili, and Shahryar Rahnamayan. Large
+Language Models in Legal Systems: A Survey. Humanities and Social Sciences Communications,
+12(1):1977, 2025.
+Enkelejda Kasneci, Kathrin Seßler, Stefan Küchemann, Maria Bannert, Daryna Dementieva, Frank
+Fischer, Urs Gasser, Georg Groh, Stephan Günnemann, Eyke Hüllermeier, et al. ChatGPT for
+Good? On Opportunities and Challenges of Large Language Models for Education. Learning and
+individual differences, 103:102274, 2023.
+Yaara Artsi, Vera Sorin, Benjamin S Glicksberg, Panagiotis Korfiatis, Girish N Nadkarni, and Eyal
+Klang. Large Language Models in Real-World Clinical Workflows: A Systematic Review of
+Applications and Implementation. Frontiers in Digital Health, 7:1659134, 2025.
+Josh Achiam, Steven Adler, Sandhini Agarwal, Lama Ahmad, Ilge Akkaya, Florencia Leoni Aleman,
+Diogo Almeida, Janko Altenschmidt, Sam Altman, Shyamal Anadkat, et al. GPT-4 Technical
+Report. arXiv preprint arXiv:2303.08774, 2023.
+Benjamin Laufer, Hamidah Oderinwale, and Jon Kleinberg. Anatomy of a Machine Learning
+Ecosystem: 2 Million Models on HuggingFace. arXiv preprint arXiv:2508.06811, 2025.
+Annalisa Szymanski, Noah Ziems, Heather A Eicher-Miller, Toby Jia-Jun Li, Meng Jiang, and
+Ronald A Metoyer. Limitations of the LLM-as-a-Judge Approach for Evaluating LLM Outputs in
+Expert Knowledge Tasks. In Proceedings of the 30th International Conference on Intelligent User
+Interfaces, pages 952–966, 2025.
+Dawei Li, Renliang Sun, Yue Huang, Ming Zhong, Bohan Jiang, Jiawei Han, Xiangliang Zhang, Wei
+Wang, and Huan Liu. Preference Leakage: A Contamination Problem in LLM-as-a-Judge. arXiv
+preprint arXiv:2502.01534, 2025.
+Joseph Enguehard, Morgane Van Ermengem, Kate Atkinson, Sujeong Cha, Arijit Ghosh Chowdhury,
+Prashanth Kallur Ramaswamy, Jeremy Roghair, Hannah R Marlowe, Carina Suzana Negreanu,
+Kitty Boxall, et al. LeMAJ (Legal LLM-as-a-Judge): Bridging Legal Reasoning and LLM
+Evaluation. In Proceedings of the Natural Legal Language Processing Workshop 2025, pages
+318–337, 2025.
+12
+Emma Croxford, Yanjun Gao, Nicholas Pellegrino, Karen Wong, Graham Wills, Elliot First, Frank
+Liao, Cherodeep Goswami, Brian Patterson, and Majid Afshar. Current and Future State of
+Evaluation of Large Language Models for Medical Summarization Tasks. NPJ Health Systems, 2
+(1):6, 2025.
+Yun He, Di Jin, Chaoqi Wang, Chloe Bi, Karishma Mandyam, Hejia Zhang, Chen Zhu, Ning Li,
+Tengyu Xu, Hongjiang Lv, et al. Multi-IF: Benchmarking LLMs on Multi-Turn and Multilingual
+Instructions Following. arXiv preprint arXiv:2410.15553, 2024.
+Wai-Chung Kwan, Xingshan Zeng, Yuxin Jiang, Yufei Wang, Liangyou Li, Lifeng Shang, Xin Jiang,
+Qun Liu, and Kam-Fai Wong. MT-Eval: A Multi-Turn Capabilities Evaluation Benchmark for
+Large Language Models. In Proceedings of the 2024 Conference on Empirical Methods in Natural
+Language Processing, pages 20153–20177, 2024.
+Yushi Bai, Shangqing Tu, Jiajie Zhang, Hao Peng, Xiaozhi Wang, Xin Lv, Shulin Cao, Jiazheng Xu,
+Lei Hou, Yuxiao Dong, Jie Tang, and Juanzi Li. LongBench v2: Towards Deeper Understanding
+and Reasoning on Realistic Long-context Multitasks. arXiv preprint arXiv:2412.15204, 2024.
+Jiayu Ding, Shuming Ma, Lei Cui, Nanning Zheng, and Furu Wei. LongReasonArena: A Long
+Reasoning Benchmark for Large Language Models. arXiv preprint arXiv:2508.19363, 2025.
+Yubo Wang, Xueguang Ma, Ge Zhang, Yuansheng Ni, Abhranil Chandra, Shiguang Guo, Weiming
+Ren, Aaran Arulraj, Xuan He, Ziyan Jiang, et al. MMLU-Pro: A More Robust and Challenging
+Multi-Task Language Understanding Benchmark. Advances in Neural Information Processing
+Systems, 37:95266–95290, 2024.
+Jin Peng Zhou, Christian K Belardi, Ruihan Wu, Travis Zhang, Carla Gomes, Wen Sun, and Kilian Q
+Weinberger. On Speeding Up Language Model Evaluation. In The Thirteenth International
+Conference on Learning Representations, 2025.
+Claudio Mazzoni and Anubhav Sharma. Beyond Vibes: How to Properly Select the Right LLM for
+the Right Task, 2025. URL https://aws.amazon.com/blogs/machine-learning/beyond
+-vibes-how-to-properly-select-the-right-llm-for-the-right-task/.
+Clémentine Fourrier, Nathan Habib, Alina Lozovskaya, Konrad Szafer, and Thomas Wolf. Open
+LLM Leaderboard v2. https://huggingface.co/spaces/open-llm-leaderboard/open_
+llm_leaderboard, 2024.
+Yang Li, Jie Ma, Miguel Ballesteros, Yassine Benajiba, and Graham Horwood. Active Evaluation
+Acquisition for Efficient LLM Benchmarking. arXiv preprint arXiv:2410.05952, 2024.
+Andriy Mnih and Russ R Salakhutdinov. Probabilistic Matrix Factorization. Advances in Neural
+Information Processing Systems, 20, 2007.
+Michael Collins, Sanjoy Dasgupta, and Robert E Schapire. A Generalization of Principal Components
+Analysis to the Exponential Family. Advances in Neural Information Processing Systems, 14,
+2001.
+Yunxiao Chen, Chengcheng Li, Jing Ouyang, and Gongjun Xu. Statistical inference for noisy
+incomplete binary matrix. Journal of Machine Learning Research, 24(95):1–66, 2023.
+Yunxiao Chen, Xiaoou Li, and Siliang Zhang. Joint Maximum Likelihood Estimation for High-
+Dimensional Exploratory Item Factor Analysis. Psychometrika, 84(1):124–146, 2019.
+Chengyu Cui and Gongjun Xu. Identifiability and Inference for Generalized Latent Factor Models.
+Journal of the American Statistical Association, (just-accepted):1–29, 2026.
+Peiyao Cai, Chengyu Cui, Felipe Maia Polo, Seamus Somerstep, Leshem Choshen, Mikhail
+Yurochkin, Yuekai Sun, Kean Ming Tan, and Gongjun Xu. A Latent Variable Framework for
+Scaling Laws in Large Language Models. arXiv preprint arXiv:2512.06553, 2025.
+Kristina Gligori´c, Tijana Zrnic, Cinoo Lee, Emmanuel Candès, and Dan Jurafsky. Can Unconfident
+LLM Annotations be used for Confident Conclusions? In Proceedings of the 2025 Conference of
+the Nations of the Americas Chapter of the Association for Computational Linguistics: Human
+Language Technologies (Volume 1: Long Papers), pages 3514–3533, 2025.
+13
+Max Hamilton, Jinlin Lai, Wenlong Zhao, Subhransu Maji, and Daniel Sheldon. Active Measurement:
+Efficient Estimation at Scale. Advances in Neural Information Processing Systems, 38:145769–
+145807, 2026.
+Burr Settles. Active Learning Literature Survey. 2009.
+Francesco Di Fiore, Michela Nardelli, and Laura Mainini. Active Learning and Bayesian optimization:
+A Unified Perspective to Learn with a Goal. arXiv preprint arXiv:2303.01560, 2023.
+David JC MacKay. Information-based objective functions for active data selection. Neural Computa-
+tion, 4(4):590–604, 1992.
+Valerii Vadimovich Fedorov. Theory of Optimal Experiments. Elsevier, 2013.
+Andrew I Schein and Lyle H Ungar. Active Learning for Logistic Regression: An Evaluation.
+Machine Learning, 68(3):235–265, 2007.
+Moritz Hardt. The Emerging Science of Machine Learning Benchmarks. Manuscript.
+https://mlbenchmarks. org, 2025.
+Guanhua Zhang, Florian E Dorner, and Moritz Hardt. How Benchmark Prediction from Fewer Data
+Misses the Mark. arXiv preprint arXiv:2506.07673, 2025.
+Rajan Vivek, Kawin Ethayarajh, Diyi Yang, and Douwe Kiela. Anchor Points: Benchmarking Models
+with Much Fewer Examples. In Proceedings of the 18th Conference of the European Chapter of
+the Association for Computational Linguistics (Volume 1: Long Papers), pages 1576–1601, 2024.
+Felipe Maia Polo, Lucas Weber, Leshem Choshen, Yuekai Sun, Gongjun Xu, and Mikhail Yurochkin.
+tinyBenchmarks: Evaluating LLMs with Fewer Examples. arXiv preprint arXiv:2402.14992, 2024.
+Xu-Xiang Zhong, Chao Yi, and Han-Jia Ye. Efficient Evaluation of Large Language Models via
+Collaborative Filtering. arXiv preprint arXiv:2504.08781, 2025.
+Vilém Zouhar, Peng Cui, and Mrinmaya Sachan. How to Select Datapoints for Efficient Human
+Evaluation of NLG Models? Transactions of the Association for Computational Linguistics, 13:
+1789–1811, 2025.
+Yotam Perlitz, Elron Bandel, Ariel Gera, Ofir Arviv, Liat Ein Dor, Eyal Shnarch, Noam Slonim,
+Michal Shmueli-Scheuer, and Leshem Choshen. Efficient Benchmarking (of Language Models).
+In Proceedings of the 2024 Conference of the North American Chapter of the Association for
+Computational Linguistics: Human Language Technologies (Volume 1: Long Papers), pages
+2519–2536, 2024.
+Anastasios N Angelopoulos, Jacob Eisenstein, Jonathan Berant, Alekh Agarwal, and Adam Fisch.
+Cost-Optimal Active AI Model Evaluation. arXiv preprint arXiv:2506.07949, 2025.
+Charlie Cowen-Breen, Alekh Agarwal, Stephen Bates, William W Cohen, Jacob Eisenstein,
+Amir Globerson, and Adam Fisch. Multiple-Prediction-Powered Inference. arXiv preprint
+arXiv:2603.27414, 2026.
+Robert E Blackwell, Jon Barry, and Anthony G Cohn. Towards Reproducible LLM Evaluation:
+Quantifying Uncertainty in LLM Benchmark Scores. arXiv preprint arXiv:2410.03492, 2024.
+Aidar Myrzakhan, Sondos Mahmoud Bsharat, and Zhiqiang Shen. Open-LLM-Leaderboard: From
+Multi-Choice to Open-Style Questions for LLMs Evaluation, Benchmark, and Arena. arXiv
+preprint arXiv:2406.07545, 2024.
+Jerome Friedman, Trevor Hastie, and Robert Tibshirani. Regularization Paths for Generalized
+Linear Models via Coordinate Descent. Journal of Statistical Software, 33(1):1–22, 2010. doi:
+10.18637/jss.v033.i01.
+Craig Kapfer, Kurt Stine, Balasubramanian Narasimhan, Christopher Mentzel, and Emmanuel Candès.
+Marlowe: Stanford’s GPU-based Computational Instrument, 2025. URL https://doi.org/10
+.5281/zenodo.14751899.
+14
+Christopher M Bishop and Nasser M Nasrabadi. Pattern Recognition and Machine Learning,
+volume 4. Springer, 2006.
+Peter Hall and Christopher C Heyde. Martingale Limit Theory and its Application. Academic press,
+2014.
+Ward Whitt. Proofs of the Martingale FCLT. 2007.
+Jean Jacod and Philip Protter. Discretization of Processes. Springer, 2012.
+Mirac Suzgun, Nathan Scales, Nathanael Schärli, Sebastian Gehrmann, Yi Tay, Hyung Won Chung,
+Aakanksha Chowdhery, Quoc Le, Ed Chi, Denny Zhou, et al. Challenging Big-Bench Tasks and
+Whether Chain-of-Thought Can Solve Them. In Findings of the Association for Computational
+Linguistics: ACL 2023, pages 13003–13051, 2023.
+David Rein, Betty Li Hou, Asa Cooper Stickland, Jackson Petty, Richard Yuanzhe Pang, Julien
+Dirani, Julian Michael, and Samuel R Bowman. GPQA: A Graduate-Level Google-Proof Q&A
+Benchmark. In First Conference on Language Modeling, 2024.
+Jeffrey Zhou, Tianjian Lu, Swaroop Mishra, Siddhartha Brahma, Sujoy Basu, Yi Luan, Denny Zhou,
+and Le Hou. Instruction-Following Evaluation for Large Language Models. CoRR, 2023.
+Dan Hendrycks, Collin Burns, Saurav Kadavath, Akul Arora, Steven Basart, Eric Tang, Dawn
+Song, and Jacob Steinhardt. Measuring Mathematical Problem Solving With the MATH Dataset.
+Advances in Neural Information Processing Systems, 2021.
+Zayne Rea Sprague, Xi Ye, Kaj Bostrom, Swarat Chaudhuri, and Greg Durrett. MuSR: Testing
+the Limits of Chain-of-thought with Multistep Soft Reasoning. In The Twelfth International
+Conference on Learning Representations.
+Adam Paszke, Sam Gross, Francisco Massa, Adam Lerer, James Bradbury, Gregory Chanan, Trevor
+Killeen, Zeming Lin, Natalia Gimelshein, Luca Antiga, et al. PyTorch: An Imperative Style,
+High-Performance Deep Learning Library. Advances in Neural Information Processing Systems,
+32, 2019.
+15
+A Proofs, Algorithms, and other Formulas
+A.1 Full Historical Factor Model Negative Log-Likelihood Objective
+Let O be a 0/1-valued Nold × Nq matrix such that Oij = 1 if Hij is observed, else Oij = 0. Our
+historical minimization objective is given by the following:
+L
+(
+{ui′ }Nold i′ =1, {vj′ }Nq j′ =1
+)
+= −
+Nold∑
+i=1
+Nq∑
+j=1
+Oij
+(
+Hij log σ
+(
+u⊤ i vj ) + (1 − Hij ) log ( 1 − σ ( u⊤ i vj ))) ,
+(6)
+We implement using PyTorch’s binary cross-entropy function for numerical stability. In practice,
+{ui′ }Nold i′ =1 and {vj′ }Nq j′ =1 are fit using AdamW with weight decay λ for L2 regularization, with (λ, k)
+chosen via cross-validation (Section 4).
+A.2 Formulas for Factor Model Online Laplace Updates, Variance Estimators, and Hybrid
+Sampling Policy Components
+A.2.1 Factor Model Online Laplace Updates
+At round t, after querying question It and observing zIt , we update the Gaussian approximation
+u | Ft ≈ N (ˆu(t), ˆΣ(t)) via the following online Laplace update (derivation in Appendix A.3),
+denoting these updates as ˆΣ(t), ˆu(t) ← ModelFactorUpdate(zIt , vIt , ˆu(t−1), ˆΣ(t−1)):
+ˆp(t−1) It := σ ( ˆu(t−1)⊤vIt ) , ˆw := ˆp(t−1) It (1 − ˆp(t−1) It ), (7)
+ˆΣ(t) := ˆΣ(t−1) − ˆw ˆΣ(t−1)vIt v⊤ It ˆΣ(t−1)
+1 + ˆwv⊤ It ˆΣ(t−1)vIt
+, ˆu(t) := ˆu(t−1) + ˆΣ(t)
+(
+zIt − ˆp(t−1) It
+)
+vIt . (8)
+A.2.2 Computable Closed-Form Variance Estimator for Pro-Active Inference
+The estimator for the limiting variance of ˆθnb in Theorem 3.1 is as follows (derived in Appendix A.4):
+ˆσ2 nb := 1 nbN 2q
+nb∑
+t=1
+(
+zIt − ˆp(t−1) It
+)2
+qt(It)2 − 1 nbN 2q
+nb∑
+t=1
+
+ 1
+nb
+nb∑
+s=1
+zIs
+qs(Is) −
+Nq∑
+j=1
+ˆp(t−1) j
+
+
+2
+. (9)
+A.2.3 Computable Closed-Form Expression for Maximal Posterior-Variance-Reducing Index
+under Assumptions and Approximations in Section 3.4.
+Under the assumptions and approximations in Section 3.4, the index It that maximally reduces θ∗’s
+posterior variance is given by It = argmaxj d(t)(j) (derived in Appendix A.6), where
+d(t)(j) = ˆw(t−1) j
+(
+v⊤ j ˆΣ(t−1) 1 Nq ∑Nq j′ =1 ˆw(t−1) j′ vj′ )2
+1 + ˆw(t−1) j v⊤ j ˆΣ(t−1)vj ,
+ˆw(t−1) j = σ ( ˆu(t−1)⊤vj ) ( 1 − σ ( ˆu(t−1)⊤vj )) .
+A.3 Derivation of Online Logistic Regression Laplace Approximation Update
+This derivation was inspired by Ch. 4 of Bishop and Nasrabadi [2006]’s discussion on Laplace
+approximations and Bayesian logistic regression. The key idea is to Taylor expand the log-posterior
+around the current mean, which yields approximate closed-form update formulas while preserving
+approximate Gaussian conjugacy.
+Suppose at time t − 1 we have u ∼ N (m, S). At time t, we queried z with corresponding question
+factor v.12 Because under our factor model, z ∼ Bern ( σ ( u⊤v )) , by Bayes’ Rule we have the
+12For notational brevity, we omit random indices It, superscripts, and subscripts. The derivations are left exactly unchanged.
+16
+following, where “∼" refers to equality up to an additive constant that does not depend on u, and
+σ(x) := 1 1+exp(−x) = exp(x) 1+exp(x) :
+p(u | z) ∝ p(z | u)p(u) ∝ σ
+(
+u⊤v )z ( 1 − σ ( u⊤v ))1−z exp ( − 1 2 (u − m)⊤ S−1 (u − m) )
+=⇒ log p(u | z) ∼ z log
+(
+σ
+(
+u⊤v )) + (1 − z) log ( 1 − σ ( u⊤v )) − 1 2 (u − m)⊤ S−1 (u − m)
+= zu⊤v − z log ( 1 + exp ( u⊤v )) − (1 − z) log ( 1 + exp(u⊤v) ) − 1 2 (u − m)⊤ S−1 (u − m)
+= zu⊤v − log ( 1 + exp(u⊤v) ) − 1 2 (u − m)⊤ S−1 (u − m) .
+To apply Laplace’s approximation, we will require a second-order Taylor expansion of log p(u | z)
+about u = m. For now, we proceed by computing the gradient and Hessian of the exact log-posterior:
+∇u log p(u | z) = zv − exp(u⊤v) 1 + exp(u⊤v) v − S−1(u − m) = zv − σ ( u⊤v ) v − S−1(u − m),
+and, noting that ∇xσ(x) = σ(x)(1 − σ(x)), we have
+∇2 u log p(u | z) = −S−1 − σ ( u⊤v ) ( 1 − σ ( u⊤v )) vv⊤.
+Assembling our second-order Taylor expansion and defining ˆp := σ
+(
+u⊤v ) , let
+b = ∇u log p(u | z) |u=m= zv − σ
+(
+u⊤v ) v := (z − ˆp) v,
+and
+A = ∇2 u log p(u | z) |u=m= −S−1 − ˆp (1 − ˆp) vv⊤.
+Then, we have
+log p(u | z) ≈ log p(m | z) + b⊤ (u − m) + 1 2 (u − m)⊤ A (u − m)
+∼ b⊤u + 1 2 u⊤Au − u⊤Am = 1 2 ( u⊤Au − 2 (Am − b)⊤ u ) .
+After completing the square, we obtain the following
+log p(u | z) ∼ 1 2 ( u⊤Au − 2 (Am − b)⊤ u )
+∼ − 1 2 (( u − A−1 (Am − b) )⊤ (−A) ( u − A−1 (Am − b) ))
+= − 1 2 (( u − ( m − A−1b ))⊤ (−A) ( u − ( m − A−1b ))) .
+Pattern-matching to the multivariate normal distribution, we deduce that
+u | z
+·
+∼ N
+(
+m − A−1b, −A−1)
+d
+= N
+(
+m +
+(
+S−1 + ˆp (1 − ˆp) vv⊤)−1 (z − ˆp) v, ( S−1 + ˆp (1 − ˆp) vv⊤)−1) .
+For compute-efficient updates, the Sherman-Morrison formula tells us that
+(
+S−1 + ˆp (1 − ˆp) vv⊤)−1 = S − ˆp(1 − ˆp)Svv⊤S 1 + ˆp(1 − ˆp)v⊤Sv .
+Putting everything together,
+u | z
+·
+∼ N
+(
+m +
+(
+S − ˆp(1 − ˆp)Svv⊤S 1 + ˆp(1 − ˆp)v⊤Sv ) (z − ˆp) v, S − ˆp(1 − ˆp)Svv⊤S 1 + ˆp(1 − ˆp)v⊤Sv ) .
+17
+A.4 Proof of Theorem 3.1
+To formalize asymptotics, we work under a triangular-array setup indexed by m. Specifically, we
+consider a sequence of problems {P (m)}m≥1, in which the bank size Nq = N (m) q , the budget
+nb = n(m) b , and all involved quantities–{z1, . . . , zNq }, θ, ˆθnb , {ˆp(t)}0≤t<nb , and {qt(·)}1≤t≤nb —
+may depend on m. All asymptotic statements are in the limit as m → ∞ with n(m) b ↑ ∞. Henceforth, we suppress the superscript (m) for readability.
+A.4.1 Definitions
+Recall that our estimand is θ = 1 Nq ∑Nq j=1 zj and ˆθnb = 1 nb ∑nb t=1 ϕt, where
+ϕt = 1 Nq
+Nq∑
+j=1
+ˆp(t−1) j + 1 Nq zIt − ˆp(t−1) It qt(It) .
+Let us define ∆t := ϕt − 1 Nq ∑Nq j=1 zj = ϕt − θ and define the filtration Ft = σ(I1, zI1 , . . . , It, zIt ).
+A.4.2 Technical Assumptions/Conditions
+We enumerate the technical assumptions/conditions required to prove the asymptotic normality stated
+in Theorem 3.1.
+Assumption A.1 (Variance stabilization). The average conditional variance converges in probability
+to a positive deterministic limit σ2 (which does not depend on (m)):
+1
+nb
+nb∑
+t=1
+Var (∆t | Ft−1)
+p
+→ σ2.
+Assumption A.2 (Lindeberg condition). The triangular array of problem instances in combination
+with sampling policies obey the Lindeberg condition. Specifically, for every ϵ > 0,
+1
+nb
+nb∑
+t=1
+E[∆2 t 1(|∆t| > ϵ√nb) | Ft−1] p → 0.
+Assumption A.3 (Conditional variance control). The average conditional variance of the inverse-
+propensity-weighted predicted probabilities satisfies
+1
+nb
+nb∑
+t=1
+Var
+(
+1
+Nq
+· ˆp(t−1) It
+qt(It) | Ft−1
+)
+= op(nb).
+Assumptions A.1–A.2 are the standard conditions under which a CLT for martingale difference arrays
+holds (c.f. Hall and Heyde [2014, Corollary 3.2]). Assumption A.3 is mild and is used to facilitate
+consistency of the variance estimator. Intuitively, in our setting of LLM evaluation with our proposed
+hybrid sampling policy (c.f. Eq. 4), the variance stabilization assumption is reasonable because as
+more outcome labels are observed, the model-factor estimate (ˆu(t), ˆΣ(t)) stabilizes, which stabilizes
+ˆp(t), and hence qt(·), too (because (αt, βt) also stabilize). In addition, the Lindeberg condition is
+satisfied, by construction, under our hybrid sampling policy because τ -mixing lower-bounds qt(j),
+avoiding extreme inverse-probability weights, and since zj , ˆp(t) j ∈ [0, 1], the increments ∆t are
+uniformly bounded (by a constant depending only on τ ). The τ -mixing also ensures the satisfaction
+of Assumption A.3.
+A.4.3 Asymptotic Normality via Martingale CLT
+By substitution, we begin with the following:
+√nb ( ˆθnb − θ ) = √nb
+
+ 1
+nb
+nb∑
+t=1
+ϕt − 1 Nq
+Nq∑
+j=1
+zj
+
+ .
+18
+Simplifying, we have
+√nb ( ˆθnb − θ ) = 1√nb nb∑ t=1 ϕt − √nb Nq Nq∑ j=1 zj = 1√nb nb∑ t=1 ϕt − 1√nbNq nb∑ t=1 Nq∑ j=1 zj
+=
+nb∑
+t=1
+1√nb
+
+ϕt − 1 Nq
+Nq∑
+j=1
+zj
+
+ =
+nb∑
+t=1
+1√nb ∆t.
+Next, we will show that the ∆t are martingale differences—i.e., that their cumulative sums form a
+martingale.
+Proposition A.4 (Martingale differences and unbiasedness). Define Mt as follows:
+Mt :=
+t∑
+s=1
+
+ϕs − 1 Nq
+Nq∑
+j=1
+zj
+
+ :=
+t∑
+s=1
+∆s. (10)
+Then, (Mt, Ft) is a martingale. In particular, ˆθnb is unbiased for θ for every finite nb.
+Proof. Substituting, we have
+E[∆t | Ft−1] = E
+
+ϕt − 1 Nq
+Nq∑
+j=1
+zj | Ft−1
+
+
+= 1 Nq E
+
+
+Nq∑
+j=1
+ˆp(t−1) j + zIt − ˆp(t−1) It
+qt(It) −
+Nq∑
+j=1
+zj | Ft−1
+
+
+= 1 Nq E
+
+
+Nq∑
+j=1
+(
+ˆp(t−1) j − zj
+)
++ zIt − ˆp(t−1) It
+qt(It) | Ft−1
+
+
+= 1 Nq
+Nq∑
+j=1
+(
+ˆp(t−1) j − zj
+)
++ 1 Nq E
+[
+zIt − ˆp(t−1) It
+qt(It) | Ft−1
+]
+= 1 Nq
+Nq∑
+j=1
+(
+ˆp(t−1) j − zj
+)
++ 1 Nq
+Nq∑
+j=1
+zj − ˆp(t−1) j
+qt(j) P (It = j | Ft−1)
+= 1 Nq
+Nq∑
+j=1
+(
+ˆp(t−1) j − zj
+)
++ 1 Nq
+Nq∑
+j=1
+zj − ˆp(t−1) j
+qt(j) qt(j) = 0,
+thus confirming that we have a martingale. As a corollary, by summing and taking expectations, we
+find that E[ˆθnb ] = θ: i.e., that ˆθnb is unbiased for θ at any finite nb.
+19
+Given that we have a martingale, we now proceed to obtain the asymptotic variance of ˆθnb . To do, so,
+we need to first compute the conditional variances of our martingale increments. Because the zj are
+treated as fixed, by substitution we have
+Var (∆t | Ft−1)
+= 1 N 2q Var
+
+
+Nq∑
+j=1
+ˆp(t−1) j + zIt − ˆp(t−1) It
+qt(It) −
+Nq∑
+j=1
+zj | Ft−1
+
+ = 1 N 2q Var
+(
+zIt − ˆp(t−1) It
+qt(It) | Ft−1
+)
+= 1 N 2q E
+
+
+(
+zIt − ˆp(t−1) It
+qt(It)
+)2
+| Ft−1
+
+ − 1 N 2q E
+[
+zIt − ˆp(t−1) It
+qt(It) | Ft−1
+]2
+= 1 N 2q
+Nq∑
+j=1
+(
+zj − ˆp(t−1) j
+qt(j)
+)2
+P (It = j | Ft−1) − 1 N 2q
+
+
+Nq∑
+j=1
+zj − ˆp(t−1) j
+qt(j) P (It = j)
+
+
+2
+= 1 N 2q
+
+
+Nq∑
+j=1
+(
+zj − ˆp(t−1) j
+)2
+qt(j) −
+
+
+Nq∑
+j=1
+(
+zj − ˆp(t−1) j
+)
+
+
+2
+ .
+Under Assumptions A.1–A.2, the martingale central limit theorem (c.f., Hall and Heyde [2014,
+Corollary 3.2]) implies
+√nb ( ˆθnb − θ ) d → N ( 0, σ2) . (11)
+Lemma A.5 below shows that ˆσ2 nb p → σ2, and thus the result follows by Slutsky’s theorem.
+Lemma A.5. Define
+ˆσ2 nb = 1 nbN 2q
+nb∑
+t=1
+(
+zIt − ˆp(t−1) It
+)2
+qt(It)2 − 1 nbN 2q
+nb∑
+t=1
+
+ 1
+nb
+nb∑
+s=1
+zIs
+qs(Is) −
+Nq∑
+j=1
+ˆp(t−1) j
+
+
+2
+. (12)
+Then ˆσ2 nb p → σ2.
+Proof. Define
+ˆAnb := 1 nbN 2q
+nb∑
+t=1
+(
+zIt − ˆp(t−1) It
+)2
+qt(It)2 , ˆBnb := 1 nbN 2q
+nb∑
+t=1
+
+ 1
+nb
+nb∑
+s=1
+zIs
+qs(Is) −
+Nq∑
+j=1
+ˆp(t−1) j
+
+
+2
+as well as
+A := 1 nb
+nb∑
+t=1
+1
+N 2q
+Nq∑
+j=1
+(
+zj − ˆp(t−1) j
+)2
+qt(j) , B := 1 nb
+nb∑
+t=1
+1
+N 2q
+
+
+Nq∑
+j=1
+(
+zj − ˆp(t−1) j
+)
+
+
+2
+To show that ˆσ2 nb p → σ2, it suffices to show that (a) ˆAnb = A + op(1) and (b) ˆBnb = B + op(1). We show these below:
+20
+(a) Define ˜θ(t−1) := 1 Nq ∑Nq j=1 ˆp(t−1) j . Under Assumptions A.1–A.2, Hall and Heyde [2014,
+Theorem 2.23] guarantees that
+op(1) = 1 nb
+nb∑
+t=1
+[ ( 1
+Nq
+zIt − ˆp(t−1) It
+qt(It) + ˜θ(t−1) − θ
+)2
+−
+
+ 1 N 2q
+Nq∑
+j=1
+(
+zj − ˆp(t−1) j
+)2
+qt(j) − (˜θ(t−1) − θ)2
+
+
+]
+= ˆAnb − A + 1 nb
+nb∑
+t=1
+[
+2(˜θ(t−1) − θ)2 − 2(θ − ˜θ(t−1))
+(
+1
+Nq
+zIt − ˆp(t−1) It
+qt(It)
+)]
+.
+To show that ˆAnb − A = op(1) it suffices to show that
+1
+nb
+nb∑
+t=1
+(
+θ − ˜θ(t−1)
+) (
+θ − ˜θ(t−1) − 1 Nq zIt − ˆp(t−1) It qt(It) ) = op(1). (13)
+To show (13), we apply the Lenglart inequality (c.f., e.g., Whitt [2007, Lemma 3.7] or Jacod
+and Protter [2012, pp. 45]) to obtain
+P
+(⏐⏐⏐⏐⏐ 1 nb nb∑ t=1 ( θ − ˜θ(t−1) ) ( θ − ˜θ(t−1) − 1 Nq zIt − ˆp(t−1) It qt(It) )⏐⏐⏐⏐⏐ ≥ ϵ ) ≤
+η
+ϵ + P
+
+ 1
+n2 b
+nb∑
+t=1
+E
+
+
+(
+θ − ˜θ(t−1)
+)2
+(
+θ − ˜θ(t−1) − 1 Nq zIt − ˆp(t−1) It qt(It) )2 | Ft−1   ≥ η  
+for all ϵ, η > 0. Hence, it suffices to show that
+1
+n2 b
+nb∑
+t=1
+E
+
+
+(
+θ − ˜θ(t−1)
+)2
+(
+θ − ˜θ(t−1) − 1 Nq zIt − ˆp(t−1) It qt(It) )2 | Ft−1   = op(1),
+which is true by virtue of the fact that (θ− ˜θ(t−1))2 ≤ 1 in combination with Assumption A.1.
+(b) Expanding both squares, we find that
+ˆBnb − B =
+(
+1
+nb
+nb∑
+s=1
+1
+Nq
+· zIs
+qs(Is)
+)2
+− θ2 − 2˜θ(t−1)
+[
+1
+nb
+nb∑
+s=1
+1
+Nq
+· zIs
+qs(Is) − θ
+]
+=
+(
+1
+nb
+nb∑
+s=1
+1
+Nq
+· zIs
+qs(Is) − θ
+)2
++ 2θ
+(
+1
+nb
+nb∑
+s=1
+1
+Nq
+· zIs
+qs(Is) − θ
+)
+− 2˜θ(t−1)
+[
+1
+nb
+nb∑
+s=1
+1
+Nq
+· zIs
+qs(Is) − θ
+]
+.
+As θ, ˜θ(t−1) ∈ [0, 1], it suffices to show that 1 nb ∑nb s=1 1 Nq · zIs qs (Is ) −θ p → 0. Since ˆθnb −θ p → 0
+it further suffices to show that 1 nb ∑nb t=1 1 Nq ˆp(t−1) It qt (It ) − 1 Nq ∑Nq j=1 ˆp(t−1) j = op(1). Following
+the same argument as in the previous item, this is implied by
+1
+n2 b
+nb∑
+t=1
+Var
+(
+1
+Nq
+· ˆp(t−1) It
+qt(It) | Ft−1
+)
+p
+→ 0,
+which is precisely Assumption A.3.
+21
+A.5 Proof of Theorem 3.2
+Replacing ˆp(t−1) j with our non-time-varying oracle pj ’s, our estimator after nb sampling rounds
+becomes
+ˆθnb ,oracle = 1 nb
+nb∑
+t=1
+(
+θ∗ + 1 Nq zIt − pIt qt(It) ) = θ∗ + 1 nbNq nb∑ t=1 zIt − pIt qt(It) .
+Because θ∗ is deterministic, to minimize the variance of ˆθnb ,oracle, it suffices to minimize the variance
+of Mnb = ∑nb t=1 zIt −pIt qt (It ) . Define the filtration Ft = σ(I1, zI1 , . . . , It, zIt ). Writing out the variance,
+we have the following, noting that because ˆθnb ,oracle is unbiased for θ, it must follow that E[Mnb ] = 0
+and thus
+Var(Mnb ) = E
+[
+M 2 nb ] − E [Mnb ]2 = E[M 2 nb ] = E
+[( nb∑
+s=1
+zIs − pIs
+qs(Is)
+) ( nb∑
+t=1
+zIt − pIt
+qt(It)
+)]
+= E
+
+
+nb∑
+s=1
+( zIs − pIs
+qs(Is)
+)2
++ 2
+∑
+1≤s<t≤nb
+( zIs − pIs
+qs(Is)
+) ( zIt − pIt
+qt(It)
+)
+ .
+Now, for any s < t, we deduce the following, because zIs −pIs qs (Is ) and qt(·) are Ft−1-measurable:
+E
+[( zIs − pIs
+qs(Is)
+) ( zIt − pIt
+qt(It)
+)]
+= E
+[
+E
+[( zIs − pIs
+qs(Is)
+) ( zIt − pIt
+qt(It)
+)
+| Ft−1
+]]
+= E
+[( zIs − pIs
+qs(Is)
+)
+E
+[( zIt − pIt
+qt(It)
+)
+| Ft−1
+]]
+= E
+
+
+( zIs − pIs
+qs(Is)
+) Nq∑
+j=1
+E
+[( zIt − pIt
+qt(It)
+)
+| It = j, Ft−1
+]
+P (It = j | Ft−1)
+
+
+= E
+
+
+( zIs − pIs
+qs(Is)
+) Nq∑
+j=1
+E
+[( zj − pj
+qt(j)
+)
+| It = j, Ft−1
+]
+qt(j)
+
+
+= E
+
+
+( zIs − pIs
+qs(Is)
+) Nq∑
+j=1
+E [zj − pj | It = j, Ft−1]
+
+ = 0,
+because for all j, E [zj − pj | It = j, Ft−1] = E [zj − pj ] = 0 by our oracle setup assumptions.
+Thus, by linearity, conditional independences, and variance of the Bernoulli, we have the following,
+noting that qt(·) is Ft−1-measurable:
+Var(Mnb ) =
+nb∑
+t=1
+E
+[( zIt − pIt
+qt(It)
+)2]
+=
+nb∑
+t=1
+E
+[
+E
+[( zIt − pIt
+qt(It)
+)2
+| Ft−1
+]]
+=
+nb∑
+t=1
+E
+
+
+Nq∑
+j=1
+E
+[( zIt − pIt
+qt(It)
+)2
+| It = j, Ft−1
+]
+P (It = j | Ft−1)
+
+
+=
+nb∑
+t=1
+E
+
+
+Nq∑
+j=1
+E
+[( zj − pj
+qs(j)
+)2
+| It = j, Ft−1
+]
+qt(j)
+
+
+=
+nb∑
+t=1
+E
+
+
+Nq∑
+j=1
+E
+[
+(zj − pj )2 | It = j, Ft−1
+]
+qt(j)
+
+
+=
+nb∑
+t=1
+E
+
+
+Nq∑
+j=1
+pj (1 − pj )
+qt(j)
+
+ .
+22
+At this point, note that we are minimizing a sum over t of quantities that are nonnegative, as the pj are
+nonnegative and the qt(·) are strictly positive by definition. From our final expression, there is also
+no temporal dependency between qs(·) and qt(·) for s < t. Finally, once provided with our choice of
+candidate qt(·), the quantities inside the expectations are now deterministic. Combined, these three
+points tell us that (a) minimizing Var(Mnb ) entails minimizing the instantaneous variance contribu-
+tions ∑Nq j=1 pj (1 − pj )/qt(j) at each time step s; and (b) this instantaneous variance contribution
+minimization is the same across all timesteps. Specifically, at each time step t, we want to solve the
+following minimization problem, which is strictly convex because pj (1 − pj ) are all nonnegative,
+and the qt(j) are all strictly positive:
+min
+qt (·)
+Nq∑
+j=1
+pj (1 − pj )
+qt(j) s.t. qt(j) > 0 ∀j,
+Nq∑
+j=1
+qt(j) = 1.
+Treating qt(·) as a vector and setting up the Lagrangian, we have
+L(qt(·), λ) =
+Nq∑
+j=1
+pj (1 − pj )
+qt(j) + λ
+
+
+Nq∑
+j=1
+qt(j) − 1
+
+ .
+Partial-differentiating to obtain first-order conditions, we have
+∂L(qt(·), λ)
+∂qt(j) = − pj (1 − pj ) qt(j)2 + λ = 0 =⇒ q∗ t (j)2 = pj (1 − pj ) λ =⇒ q∗ t (j) ∝ √ pj (1 − pj ),
+exactly as desired, and emphasizing that the oracle-optimal q∗ t (j) are not time-varying. Because of
+the strict convexity of our minimization problem, such a solution is the unique minimizer.
+A.6 Derivation of (Approximate) Maximal Variance-Reducing Index
+Under the idealized assumptions of Section 3.4, suppose at time t that
+u | Ft−1 ∼ N
+(
+ˆu(t−1), ˆΣ(t−1)
+)
+,
+and recall that
+θ∗ := g(u) = 1 Nq
+Nq∑
+j=1
+σ
+(
+u⊤vj ) .
+Under our Laplace approximation update derivation setup in Appendix A.3, we know that with
+ˆp(t−1) j := σ ( ˆu(t−1)⊤vj ) ,
+u | Ft−1, zj
+·
+∼ N
+(
+ˆu(t−1) +
+(
+ˆΣ(t−1) − ˆp(t−1) j (1 − ˆp(t−1) j ) ˆΣ(t−1)vj v⊤ j ˆΣ(t−1)
+1 + ˆp(t−1) j (1 − ˆp(t−1) j )v⊤ j ˆΣ(t−1)vj
+) (
+zj − ˆp(t−1) j
+)
+vj ,
+ˆΣ(t−1) − ˆp(t−1) j (1 − ˆp(t−1) j ) ˆΣ(t−1)vj v⊤ j ˆΣ(t−1)
+1 + ˆp(t−1) j (1 − ˆp(t−1) j )v⊤ j ˆΣ(t−1)vj
+)
+. (14)
+Define ˆw(t−1) j := ˆp(t−1) j
+(
+1 − ˆp(t−1) j
+)
+= σ
+(
+ˆu(t−1)⊤vj ) ( 1 − σ ( ˆu(t−1)⊤vj )) . Then,
+Var (u | Ft−1, zj ) = ˆΣ(t−1) − ˆw(t−1) j ˆΣ(t−1)vj v⊤ j ˆΣ(t−1)
+1 + ˆw(t−1) j v⊤ j ˆΣ(t−1)vj .
+Now, differentiating and recalling that σ′(z) = σ(z) (1 − σ(z)), we have
+∇ug(u) = 1 Nq
+Nq∑
+j=1
+σ
+(
+u⊤vj ) ( 1 − σ ( u⊤vj )) vj . (15)
+23
+By the normal approximation associated with the multivariate Delta method, it follows that
+Var (θ∗ | Ft−1, zj ) ≈ (∇ug(u) |u=ˆu(t−1) )⊤ Var (u | Ft−1, zj ) (∇ug(u) |u=ˆu(t−1) ) .
+Plugging in ˆu(t−1) instead of using the mean parameter update in Equation 14 because we do not
+have access to zj yet (as we have not queried our next point yet), by a similar argument as above we
+have
+Var (θ∗ | Ft−1) ≈ (∇ug(u) |u=ˆu(t−1) )⊤ Var (u | Ft−1) (∇ug(u) |u=ˆu(t−1) ) .
+Subtracting, we obtain the following approximate variance reduction after substituting ˆu(t−1) into
+Equation 15:
+Var (θ∗ | Ft−1) − Var (θ∗ | Ft−1, zj )
+≈ 1 N 2q
+
+
+Nq∑
+j′ =1
+ˆw(t−1) j′ vj′
+
+
+⊤ (
+ˆw(t−1) j ˆΣ(t−1)vj v⊤ j ˆΣ(t−1)
+1 + ˆw(t−1) j v⊤ j ˆΣ(t−1)vj
+) 
+
+Nq∑
+j′ =1
+ˆw(t−1) j′ vj′
+
+
+= 1 N 2q ˆw(t−1) j
+(
+v⊤ j ˆΣ(t−1) ∑Nq j′ =1 ˆw(t−1) j′ vj′ )2
+1 + ˆw(t−1) j v⊤ j ˆΣ(t−1)vj .
+Thus, the index It that upon being queried most reduces the (approximate) posterior variance of θ∗ is
+It = argmax
+j
+ˆw(t−1) j
+(
+v⊤ j ˆΣ(t−1) 1 Nq ∑Nq j′ =1 ˆw(t−1) j′ vj′ )2
+1 + ˆw(t−1) j v⊤ j ˆΣ(t−1)vj .
+24
+B Investigating Sampling With/Without Replacement
+A natural question is whether we can sample questions without replacement, since re-querying
+the same question appears wasteful. An instinctive ad-hoc implementation is to “zero out" the
+sampling probabilities of previously-queried questions and renormalize before drawing the next index.
+However, making this change while keeping the same PAI estimator and variance estimate is not
+theoretically supported and can be empirically harmful at moderate-to-large budgets. Recall that
+Theorem 3.1 was proven via a martingale CLT and that our proof treated ∆t := ϕt − θ, with
+ϕt = 1 Nq
+Nq∑
+j=1
+ˆp(t−1) j + 1 Nq zIt − ˆp(t−1) It qt(It) ,
+as martingale differences/increments with respect to the filtration Ft. With with-replacement sam-
+pling, at each round we draw our next question It ∼ qt(·) (c.f. our hybrid sampling policy in Eq. 4)
+over the full question bank, and the inverse-probability correction in ϕt uses qt(It). This alignment is
+what enables our martingale structure and makes Assumptions A.1–A.2 plausible: as our model-factor
+estimate (ˆu(t), ˆΣ(t)) stabilizes as we observe more question labels, the predicted probabilities ˆp(t)
+and, by extension, the sampling policy qt(·), also stabilize. This is important because now it is
+reasonable that the average conditional variance n−1 b ∑nb t=1 Var(∆t | Ft−1) converges to a finite limit
+v2—the crux of Assumption A.1.
+500 1000 1500 2000 2500 3000
+Budget
+0.91
+0.92
+0.93
+0.94
+0.95
+Coverage
+500 1000 1500 2000 2500 3000
+Budget
+0.004
+0.008
+0.012
+0.016
+0.02
+RMSE
+FAQ (Sampling With Replacement) FAQ (Sampling Without Replacement)
+Figure 6: Coverage and RMSE of FAQ with/without replacement on MMLU-Pro with fully-
+observed historical data. (Left) coverage and (Right) RMSE of ˆθnb as a function of budget nb, for
+FAQ sampling with/without replacement. Standard errors are shown, but negligible on the plot scale.
+Targeted nominal coverage for all experiments shown was 95%.
+Under the ad-hoc without-replacement modification, we are no longer drawing the next question from
+qt: rather, we are drawing from the restriction of qt to the remaining unseen questions Rt−1—let
+us call this restriction ˜qt. The key point is that ˜qt(·) is no longer aligned with PAI’s estimator and
+variance estimate formulas—which both still use qt(It). As such, we no longer have martingale
+differences,13 thus hindering our martingale CLT argument and undermining our regularity conditions
+in Assumptions A.1–A.2. For one, with our ad-hoc without-replacement modification, our qt(·) are no
+longer lower-bounded, leading to unbounded inverse-probability corrections 1/qt(·) and challenging
+Assumption A.2. Without access to the martingale CLT, our resulting normal approximation and
+variance estimate can become miscalibrated.
+Empirically, Figure 6 (Left) corroborates this: at moderate-to-large budgets, the ad-hoc without-
+replacement variant suffers from substantial miscoverage at moderate to large budgets. At low
+budgets, the difference in coverage is smaller because repeat sampling of questions is rarer, and thus
+the two sampling schemes behave similarly. We also observe from Figure 6 (Right) that the ad-hoc
+without-replacement modification yields little improvement in RMSE (point estimate performance).
+For these reasons, we recommend sampling with replacement when using FAQ/PAI to preserve
+theoretically-guaranteed asymptotic uncertainty quantification, with minimal loss in point-estimation
+performance.
+13A consequence of this is also that ˆθnb is no longer unbiased for θ.
+25
+C Additional Experimental Details
+Datasets We compile our historical data from the HuggingFace Open LLM Leaderboard [Fourrier
+et al., 2024, Myrzakhan et al., 2024], which is licensed under Apache-2.0. We create one benchmark
+from MMLU-Pro [Wang et al., 2024] itself with Nq = 12032 questions, and aggregate the remaining
+datasets—BBH [Suzgun et al., 2023], GPQA [Rein et al., 2024], IFEval [Zhou et al., 2023], MATH
+[Hendrycks et al., 2021], and MuSR [Sprague et al.]—into a second benchmark with Nq = 9574
+questions.
+Historical splits and missingness For non-cold-start experiments comparing FAQ to the strongest
+baselines and uniform sampling, we consider the fully-observed historical data setting and the
+following (nfull-obs, pobs) pairs: (50, 0.1), (200, 0.1), (800, 0.1), and a particularly extremely-sparse
+(0, 0.001) setting.
+For our traditional active inference ablation experiments, we consider the fully-observed data setting
+and the following (nfull-obs, pobs) pairs: (0, 0.01), (0, 0.001), (0, 0.0001), and (0, 0.00001). We chose
+this range of missingness settings after observing the results of FAQ against the strongest baselines
+and uniform sampling, and desired missingness-settings that would best distinguish between FAQ
+and the traditional active inference ablation.
+Factor model selection For non-cold-start experiments, we use the AdamW optimizer with
+weight decay λ, learning rate 10−2, and maximum iterations 2000, implemented in PyTorch [Paszke
+et al., 2019], with all experiments run on either a single NVIDIA A100 (40 GB) or NVIDIA
+H100 (80 GB). We sweep over latent factor dimension k ∈ {8, 16, 32, 64} and weight decay
+λ ∈ {101, 100, 10−1, 10−2, 10−3, 10−4, 10−5}.
+FAQ hyperparameters For all experiments, we sweep over the maximum tempering exponent
+β0 ∈ {0.25, 0.5, 0.75, 1.0}, the tempering governor γ ∈ {0.0, 0.05, 0.25, 0.5, 0.75}, the exploration-
+to-exploitation governor ρ ∈ {0.0, 0.05, 0.25, 0.5, 0.75}, and the uniform-mixing strength τ ∈
+{0.05, 0.25, 0.5, 0.75}.
+Baselines and active inference ablation We sweep over uniform mixing strength τ ∈
+{0.05, 0.25, 0.5, 0.75}.
+Cold-start and cross-suite transfer Because no pre-existing target-suite (i.e., GPQA (All))
+historical matrix is available for factor-model selection, we fit the initial factor model only on fully-
+observed MMLU-Pro historical data, using a fixed a priori configuration with factor dimension k = 8,
+weight decay λ = 1.0, and 2000 AdamW iterations. We then freeze the MMLU-Pro-fitted historical
+model factors ui and use their empirical mean and covariance to initialize the prior for new models’
+factors on GPQA (All). To initialize GPQA (All) question factors, we compute embeddings of all
+MMLU-Pro and GPQA (All) question texts using OpenAI’s text-embedding-3-large model. For
+each GPQA (All) question, we find its 8 nearest MMLU-Pro questions using cosine similarity in
+embedding space, and set its question factor to the corresponding similarity-weighted average of
+their MMLU-Pro question factors. FAQ sampling hyperparameters are tuned analogously to the
+procedures described above and in the main text, using a held-out set of 443 validation models that we
+assume are available to query, and minimizing CI width only. These validation models are excluded
+from final evaluation: coverage and efficiency are evaluated only on the 2.2K test models.
+All source code and analysis routines for reproducing all results in this paper can be found at
+https://github.com/skbwu/efficiently-evaluating-llms.
+26
+D Traditional Active Inference Ablation
+0.05 0.10 0.15 0.20 0.25
+Proportion of Budget
+0.90
+0.95
+1.00
+1.05
+1.10
+CI Width Ratio
+MMLU-Pro
+0.05 0.10 0.15 0.20 0.25
+Proportion of Budget
+BBH+GPQA+IFEval+MATH+MuSR
+0.001% Obs. Entries 0.01% Obs. Entries 0.1% Obs. Entries 1% Obs. Entries 100% Obs. Entries
+Figure 7: CI-width ratio (post-hoc best traditional active inference ablation / FAQ) across
+budgets/missingness Missingness uses nfull-obs = 0 and MCAR pobs (legend values) on the remaining
+entries. Standard errors are shown, but negligible at the plot scale. Width ratios > 1 favor FAQ
+(narrower CIs).
+To isolate the gains of PAI and our hybrid sampling (beyond the factor model), we compare FAQ to a
+“traditional" active inference ablation that follows Zrnic and Candès [2024]’s sequential (“nature’s
+order")14 procedure while using the same factor-model predictions. We report CI-width ratios (rather
+than ESS) since they compare tightness directly across budgets without converting to a uniform-
+equivalent “budget savings” scale. Figure 7 reveals a clear phase shift. At low-budgets (e.g, < 10% of
+the bank), FAQ yields substantially narrower CIs; at larger budgets, the traditional ablation eventually
+overtakes FAQ by similar margins. This is not discouraging: large-scale evaluation (1K+ models,
+10K+ questions) typically emphasizes the low-budget regime where FAQ is strongest. It also suggests
+a natural extension—a three-stage hybrid policy: active-learning early, oracle-style variance reduction
+mid-budget, and traditional active inference at the end—combining the best of both worlds.
+Three mechanisms likely drive the shift. First, FAQ can proactively target informative questions
+early on via its active-learning component, whereas traditional active inference can only label/skip
+items in a fixed stream and its πt(t) ∝ min(ˆp(t−1) t , 1 − ˆp(t−1) t ) rule contains no explicit active-
+learning objective—explaining the low-budget gap. Second, at large budgets, FAQ’s sampling with
+replacement can resample questions, reducing efficiency relative to stream-based procedures that
+touch each question at most once. Third, our tuned τ -mixing suggests variance control dominates
+at high budgets: the best post-hoc traditional ablation consistently uses τ = 0.75 (near-uniform
+query/label probabilities). By contrast, FAQ’s train/val tuning often selects much smaller τ (e.g.,
+0.05 for many budgets ≥ 10%), yielding spikey/highly-concentrated qt. After the factor model has
+largely converged, this extra “targeting" offers little learning benefit, but increases AIPW variance
+through larger weights 1/qt(It), helping explain why the traditional ablation can overtake FAQ at
+large budgets. Because FAQ targets cost savings, we focus on the low-budget regime.
+14Here, “nature’s order" refers to the benchmarks’ native question orderings in HuggingFace’s Open LLM Leaderboard.
+27
+E Additional Results
+1000 2000 3000
+0
+5000
+10000
+MMLU-Pro
+800 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+0
+5000
+10000
+200 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+0
+5000
+10000
+50 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+1000
+2000
+3000
+4000
+0 Fully-Obs. Rows
+0.1% Obs. Entries
+1000 2000
+Budget
+0
+2500
+5000
+7500
+10000
+BBH+GPQA+IFEval
++MATH+MuSR
+1000 2000
+Budget
+0
+2500
+5000
+7500
+10000
+1000 2000
+Budget
+0
+2500
+5000
+7500
+10000
+1000 2000
+Budget
+1000
+2000
+3000
+FAQ Best Baseline Per Budget Uniform
+Figure 8: ESS under missing historical data on MMLU-Pro and BBH+GPQA+IFEval
++MATH+MuSR. ESS vs. budget for FAQ, the strongest baseline per budget (selected post-hoc), and
+uniform sampling, per missingness setting. Missingness is parameterized by nfull-obs fully-observed
+historical rows (out of 2.2K) and MCAR entrywise observation probability pobs on the remaining
+rows (e.g., nfull-obs = 50 and pobs = 0.1 ∼ 12% observed). Standard errors are shown, but negligible
+on the plot scale. This figure shows the full results corresponding to Figure 3 in the main text.
+1000 2000 3000
+0.85
+0.90
+0.95
+1.00
+MMLU-Pro
+800 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+200 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+50 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+0 Fully-Obs. Rows
+0.1% Obs. Entries
+500 1000 1500 2000 2500
+Budget
+0.85
+0.90
+0.95
+1.00
+BBH+GPQA+IFEval
++MATH+MuSR
+500 1000 1500 2000 2500
+Budget
+500 1000 1500 2000 2500
+Budget
+500 1000 1500 2000 2500
+Budget
+FAQ Best Baseline Per Budget Uniform 95% Coverage (Bottom Subplots)
+Figure 9: Coverage under missing historical data on MMLU-Pro and BBH+GPQA+IFEval
++MATH+MuSR. Coverage vs. budget for FAQ, the strongest baseline per budget (selected post-
+hoc), and uniform sampling, per missingness setting. Missingness is parameterized by nfull-obs
+fully-observed historical rows (out of 2.2K) and MCAR entrywise observation probability pobs on the
+remaining rows (e.g., nfull-obs = 50 and pobs = 0.1 ∼ 12% observed). Standard errors are shown, but
+negligible on the plot scale. This figure confirms that the results in Figure 3 in the main text were
+achieved with valid coverage.
+28
+1000 2000 3000
+0.025
+0.05
+0.1
+MMLU-Pro
+Fully-Observed
+1000 2000 3000
+800 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+200 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+50 Fully-Obs. Rows
+10% Obs. Entries
+1000 2000 3000
+0 Fully-Obs. Rows
+0.1% Obs. Entries
+1000 2000
+Budget
+0.025
+0.05
+0.1
+BBH+GPQA+IFEval
++MATH+MuSR
+1000 2000
+Budget
+1000 2000
+Budget
+1000 2000
+Budget
+1000 2000
+Budget
+FAQ Best Baseline Per Budget Uniform
+Figure 10: Confidence interval (CI) widths under missing historical data on MMLU-Pro and
+BBH+GPQA+IFEval+MATH+MuSR. CI width vs. budget for FAQ, the strongest baseline per bud-
+get (selected post-hoc), and uniform sampling, per missingness setting. Missingness is parameterized
+by nfull-obs fully-observed historical rows (out of 2.2K) and MCAR entrywise observation probability
+pobs on the remaining rows (e.g., nfull-obs = 50 and pobs = 0.1 ∼ 12% observed). Standard errors are
+shown, but negligible on the plot scale. Smaller CI widths indicate stronger performance.
+2025-01-01 2025-02-01 2025-03-01
+Model Release Date
+0.85
+0.90
+0.95
+1.00
+Coverage (Per Model)
+Per-Model Coverage vs. Model Release Date
+0.1 0.2 0.3 0.4 0.5 0.6
+Model Accuracy
+Per-Model Coverage vs. Model Accuracy
+Figure 11: Per-model coverages on MMLU-Pro with fully-observed historical data at budget
+7.5%. Per-model coverages (averaged over 100 seeds) vs. (Left) model release date and (Right)
+true model accuracy. Gray dots: individual models; solid-blue curve: locally-weighted mean with a
+K = 501 nearest-neighbor Gaussian kernel; light-blue band: local ±1 SD band. This figure shows
+the MMLU-Pro counterpart to Figure 4 in the main text.
+Figure 12: Coverage for cold-start FAQ on GPQA (All). Coverage vs. budget for cold-start FAQ
+with zero target-suite historical data for factor-model fitting, the strongest post-hoc baseline per
+budget with access to 0.1% target-suite historical data, and uniform sampling. Standard errors are
+shown, but negligible on the plot scale. This figure confirms that main text Figure 5’s results were
+achieved with valid coverage.
+29
+F Additional Exploratory Robustness Experiments
+In this section, we report additional exploratory experiments examining FAQ’s robustness to structured
+(as opposed to MCAR) historical-data missingness and historical-label corruption, as well as its
+sensitivity to factor-model predictive accuracy. Given their exploratory nature, we focus on the
+BBH+GPQA+IFEval+MATH+MuSR suite (Nq = 9574) at three budgets, where applicable: 2.5%,
+7.5%, and 12.5%. For the historical-data perturbation experiments, we retain the full FAQ pipeline
+with proper train/validation/test splits, using the same perturbed historical data H for all baselines,
+and 100 randomized seeds per setting. We organize our specific experiments by research question.
+How does FAQ perform under historical-data missingness by model family? We removed all
+fine-tuned Qwen2.5 and QwQ (i.e., Qwen2.5’s thinking/reasoning variant) variants from H. We
+chose the Qwen2.5/QwQ family because it was the largest base model family, compared to Llama-3.1
+and Gemma-2. This constituted the removal of 131 of the 2.2K historical models. On the 321
+Qwen2.5/QwQ-family test models at budgets 2.5%, 7.5%, and 12.5%, FAQ achieved ESS multipliers
+over uniform sampling of 2.54, 3.31, and 3.57, respectively, outperforming the best post-hoc selected
+baseline, whose ESS multipliers never exceeded 2.02, while maintaining coverage within 0.6% of
+the 95% target. Thus, FAQ can pool information across families to remain effective when a major
+family is absent from H.
+How does FAQ perform under historical missingness by release date? We sorted H by re-
+lease date and removed its newest 50% of models, an extreme perturbation given that our original
+historical/test split was already chronological. Nonetheless, across all 2.2K test models at budgets
+2.5%, 7.5%, and 12.5%, FAQ achieved ESS multipliers over uniform sampling of 3.32, 3.59, and
+3.58, respectively, outperforming the best post-hoc selected baseline, whose ESS multipliers never
+exceeded 2.23, while maintaining coverage within 0.6% of the 95% target.
+How does FAQ perform under random label-flipping corruption? We uniformly flipped 5%
+of labels in the historical data as a pessimistic stress test. Across all 2.2K test models at budgets
+2.5%, 7.5%, and 12.5%, FAQ achieved ESS multipliers over uniform sampling of 3.85, 4.30, and
+4.36, respectively, outperforming the best post-hoc selected baseline, whose ESS multipliers never
+exceeded 2.28, while maintaining coverage within 0.5% of the 95% target. These results are slightly
+better than those in Figure 2. One possible explanation is that random label-flipping regularizes
+the factor-model fit and/or tempers extreme probabilistic predictions, improving test-set probability
+calibration and hence sampling efficiency.
+How does FAQ perform under benchmark-specific label corruption? We concentrated the
+same 5% overall corruption on BBH, the largest benchmark (5761 questions), corresponding to
+8.30% corruption within BBH. Across all 2.2K test models at budgets 2.5%, 7.5%, and 12.5%, FAQ
+achieved ESS multipliers over uniform sampling of 3.75, 4.17, and 4.22, respectively, outperforming
+the best post-hoc selected baseline, whose ESS multipliers never exceeded 2.27, while maintaining
+coverage within 0.5% of the 95% target. These results are also slightly better than those in Figure 2,
+plausibly for the same reason.
+How does FAQ perform under model-family-specific label corruption? We concentrated the
+5% overall corruption rate on the 131 historical Qwen2.5/QwQ-family models, corresponding to
+84.3% corruption within this family. On the 321 Qwen2.5/QwQ-family test models at budgets
+2.5%, 7.5%, and 12.5%, FAQ achieved ESS multipliers over uniform sampling of 2.69, 3.47, and
+3.71, respectively, outperforming the best post-hoc selected baseline, whose ESS multipliers never
+exceeded 2.03, while maintaining coverage within 0.6% of the 95% target.
+How robust are FAQ’s empirical efficiency gains under factor model misspecification? Because
+the true response model is unknown, we quantify practical misspecification using pre-query binary
+prediction accuracy: the fraction of question outcomes correctly predicted before observing any
+new-model labels. On BBH+GPQA+IFEval+MATH+MuSR with fully observed H, we stratified the
+2.2K test models into quartiles by this accuracy. Predictions use the empirical normal prior mean
+computed from the historical model factors: lower accuracy therefore indicates weaker transfer to the
+new model. At a 7.5% budget, FAQ achieved mean ESS multipliers over uniform of 2.64 in the worst-
+predicted quartile and 5.43 in the best-predicted quartile, averaged over models within each quartile.
+30
+Their mean pre-query accuracies were 66.21% and 80.20%, respectively. FAQ also outperformed the
+strongest post-hoc selected baseline in every quartile. Across quartiles, coverage ranged from 94.64%
+to 94.84%, near the 95% target. Thus, poorer factor predictions reduce attainable efficiency gains,
+but FAQ remains more efficient than the strongest baselines while preserving near-nominal coverage.
+31

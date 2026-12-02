@@ -1,0 +1,534 @@
+Adaptive Repetition for Mitigating Position Bias
+in LLM-Based Ranking
+Ali Vardasbi, Gustavo Penha, Claudia Hauff, and Hugues Bouchard
+Spotify
+{aliv,gustavop,claudiah,hb}@spotify.com
+Abstract. When using LLMs to rank items based on given criteria, or
+evaluate answers, the order of candidate items can influence the model’s
+final decision. This sensitivity to item positioning in a LLM’s prompt is
+known as position bias. Prior research shows that this bias exists even
+in large models, though its severity varies across models and tasks. In
+addition to position bias, LLMs also exhibit varying degrees of low repeti-
+tion consistency, where repeating the LLM call with the same candidate
+ordering can lead to different rankings. To address both inconsistencies,
+a common approach is to prompt the model multiple times with differ-
+ent candidate orderings and aggregate the results via majority voting.
+However, this repetition strategy, significantly increases computational
+costs.
+Extending prior findings, we observe that both the direction—favoring
+either the earlier or later candidate in the prompt—and magnitude of
+position bias across instances vary substantially, even within a single
+dataset. This observation highlights the need for a per-instance mitiga-
+tion strategy. To this end, we introduce a dynamic early-stopping method
+thatadaptivelydeterminesthenumberofrepetitionsrequiredforeachin-
+stance. Evaluating our approach across three LLMs of varying sizes and
+on two tasks, namely re-ranking and alignment, we demonstrate that
+transitioning to a dynamic repetition strategy reduces the number of
+LLM calls by an average of 81%, while preserving the accuracy. Further-
+more, we propose a confidence-based adaptation to our early-stopping
+method, reducing LLM calls by an average of 87% compared to static
+repetition, with only a slight accuracy trade-off relative to our original
+early-stopping method.
+Keywords: LLM-as-a-Judge · Position Bias
+1 Introduction
+LLMs are increasingly used to select a winner from a set of items in various
+tasks, such as comparing the responses of different LLMs to questions [17,15,6],
+re-ranking documents based on their relevance to a query [12], or answering
+multiple-choice questions [14,21]. Here, we focus on scenarios where an LLM is
+given a set of items and asked to select one as the top-ranked item or winner.
+Accordingly, we use the terms ranking andjudgment interchangeably throughout
+arXiv:2507.17788v1  [cs.LG]  23 Jul 2025
+2 A. Vardasbi et al.
+the paper. Previous research has shown that LLMs, even highly capable models,
+exhibit position bias [15] [20], which refers to the inconsistency in the LLM’s ver-
+dict when the order of candidates within one prompt is changed. We refer to this
+as a lack of permutation consistency (PC). Additionally, repetition consistency
+(RC) measures the stability of the LLM’s responses when the same prompt is
+repeated with the same ordering. A low RC suggests that the model may be
+uncertain or sensitive to minor variations. Together, high values of PC and RC
+could be indicators of a low-variance judgment, as they reflect the stability and
+consistency of the model’s decisions.
+Previous studies [15,17,1] have shown that repeating judgments with differ-
+ent permutations and selecting the majority outcome enhances robustness. Our
+experiments confirm these findings, demonstrating that increasing the number
+of repetitions1 reduces variance and improves average accuracy. However, more
+repetitions also lead to higher computational costs. Ideally, we are interested in
+maintaining similar accuracy levels while minimizing cost.
+Our contributions in this paper are as follows: (1) Our experiments on five
+different datasets reveal that the position bias of LLMs is not only task-depen-
+dent but can also vary across instances. Specifically, while an LLM may show
+a preference for earlier-positioned candidates in one judgment instance, it may
+exhibit a preference for later-positioned candidates in another instance within
+the same dataset (Section 4.1). This highlights the need for a per-instance treat-
+ment of position bias in LLMs. (2) We propose an effective approach to address
+position bias on a per-instance basis: adaptively determining the number of re-
+quired repetitions for each instance, significantly reducing the number of LLM
+calls by 81% on average (hence lowering the cost) while maintaining accuracy at
+a comparable level. Our early-stopping method (Section 2.1) strikes a balance
+between accuracy and efficiency. For harder instances, where LLM judgments are
+less stable, we perform additional repetitions to improve reliability. However, on
+average, the total number of LLM calls remains low, ensuring computational effi-
+ciency without sacrificing ranking robustness—achieving the best of both worlds.
+(3) We further refine our early-stopping method by estimating repeat inconsis-
+tency based on the LLM’s confidence (Section 2.2), reducing LLM calls by an
+average of 87% compared to the static repetition strategy.
+Disclaimer. This paper is not focused on comparing LLMs or evaluating
+their relative performance; therefore, we do not name specific models. Our goal
+is to highlight the presence of position bias and repetition inconsistency, and
+to demonstrate that these issues can be effectively mitigated. We observed con-
+sistent behaviors across three LLMs of varying sizes (from moderately sized to
+state-of-the-art large-scale LLMs), including both proprietary and open-source
+models, and report results from these representative models to illustrate the ef-
+fectiveness of our approach. We refer to these LLM models simply by LLM-1,
+LLM-2, and LLM-3.
+1 We observe a plateau in accuracy beyond 24 repetitions.
+Adaptive Repetition for Mitigating Position Bias in LLM-Based Ranking 3
+2 Robust Rankings
+Assume an LLM-based ranking scenario, where an LLM is used for pairwise
+comparisons over a list of paired candidates {(ai, bi)}N i=1. We denote the out-
+come of the LLM when prompted to pick one from the ordered candidates (a, b)
+as J(a, b). Repeating the ranking task n times with the same ordering of candi-
+dates results in a vector of n outcomes, which we denote as J n(a, b) ∈ {a, b}n.
+See Fig. 1 for a concrete example.
+Repetition Consistency. We consider the LLM for the ordered candidates
+(a, b) to be repetition consistent (RC) after n repetitions if the J n(a, b) vector
+consists of a unique verdict, and we call the unique verdict the stable decision.
+Permutation Consistency. We consider an LLM to be permutation con-
+sistent (PC) for candidates (a, b) after n repetitions if all outcomes for both
+input orderings are identical. In other words, (a, b) and (b, a) are both repetition
+consistent (RC), and the vectors J n(a, b) and J n(b, a) contain the same stable
+decisions.
+It is worth noting that the definitions of RC and PC depend on both the
+specific experiment and the number of repetitions n. Throughout this paper,
+references to RC and PC assume a finite, practical number of repetitions. Sim-
+ilarly, when we refer to stable rankings, we mean stability within the context
+of the given experiment and repetition count; this does not necessarily imply
+stability for larger numbers of repetitions.
+Consensus Outcome.The consensus outcome after 2n repetitions, denoted
+as C 2n(a, b) ∈ {a, b, tie}, is determined by majority voting over the concatena-
+tion of J n(a, b) and J n(b, a). If a and b appear an equal number of times in the
+concatenated vector, the consensus outcome is deemed inconclusive, resulting in
+a tie.
+As discussed earlier, prior studies show that increasing n improves the ac-
+curacy of consensus outcome [1]. However, the efficiency decreases as n grows.
+Next, we propose two early-stopping methods that significantly reduce the aver-
+age number of LLM repetitions while preserving the accuracy of the consensus
+outcome.
+Remark. In this paper, our experiments focus exclusively on pairwise rank-
+ings. Our findings can be generalized to listwise rankings by replacing the swap-
+ping of two items with different permutations of the candidate list. While this
+introduces exponential complexity as the number of items increases, prior work
+(e.g., [21]) has shown that cyclic permutations offer a practical alternative with
+linear complexity.
+Observation. We first present a key observation that serves as the founda-
+tion of our early-stopping strategies in the following sections. Across extensive
+experiments, we found that for nearly all candidate pairs, the LLM’s outcome
+after multiple repetitions remains consistent for at least one input ordering. We
+hypothesize that this observation occurs when the judgment of the LLM re-
+garding the winner candidate coincides with its position bias for that pair of
+candidates (see Section 4.1). To elaborate, if an LLM exhibits a positional pref-
+4 A. Vardasbi et al.
+Fig.1: Example outcomes and corresponding RC, PC and C 2n values.
+Table 1: Violation rates for Observation 1 with n = 12.
+Dataset LLM-1 LLM-2 LLM-3
+MSMarco 0.97% 0.69% 4.5%
+Emerton-DPO 6.3% 3.1% 1.4%
+Orca-DPO 5.5% 3.5% 0.87%
+Py-DPO 2.6% 4.8% 0.7%
+Truthy-DPO 1.7% 1.5% 0.76%
+erence for the earlier candidate and also inherently favors candidate a over b
+based on its reasoning, then when a is placed in the first position, the model’s
+outcome remains consistent. In such cases, the LLM’s inherent preference aligns
+with the positional bias, reinforcing the selection of a and leading to a stable de-
+cision. Conversely, when the LLM’s intrinsic preference contradicts its position
+bias for a given order, inconsistency may arise across different repetitions of its
+judgment. Formally:
+Observation 1 With high empirical probability, for each LLM and candidate
+pair (a, b), the LLM is RC for at least one of the orderings (a, b) or (b, a). This
+implies that, with only a small fraction of exceptions, the LLM outcome for one
+of the orderings remains consistent as the number of repetitions increases.
+Table 1 shows the violation rates of this observation for different LLMs and
+datasets (see Section 3, Datasets). Here, the violation rate means the percentage
+of the candidate pairs for which none of the orderings are RC for n = 12. As is
+seen in this table, the this percentage remains small across models and datasets.
+Based on Observation 1, we propose two early stopping approaches to im-
+prove LLM robustness while minimizing computational costs. We validate our
+methods across three LLMs and five diverse datasets (see Section 3).
+Adaptive Repetition for Mitigating Position Bias in LLM-Based Ranking 5
+2.1 Early Stopping
+Our early stopping criterion is an approximation that assumes Observation 1
+holds with probability 1. In other words, for the small fraction of violating in-
+stances reported in Table 1, our early stopping criterion may not yield the con-
+sensus outcome. However, for the vast majority of instances, it is guaranteed to
+converge to the consensus outcome.
+Our early stopping works as follows. Starting from n = 1, we prompt the
+LLM-ranker with both orderings (a, b) and (b, a) and monitor C 2n(a, b). We
+stop the repetition as soon as we reach a conclusive majority voting outcome.
+In other words, we increment n only if the majority voting is inconclusive, i.e.,
+when C 2n(a, b) = tie.
+In what follows we discuss why this method leads to consensus outcome. For
+each n, one of the following situations must occur: (I) Both orderings are RC but
+with different stable decisions, e.g. J 3(a, b) = (a, a, a) and J 3(b, a) = (b, b, b).
+(II) Both orderings are RC with the same stable decisions. (III) Only one of
+the vectors is RC, while the other contains mixed outcomes. (IV) Neither of the
+vectors is RC.
+First, note that the last case, i.e., (IV), occurs with low empirical proba-
+bility according to Table 1. Therefore, we ignore this case, as its rarity means
+it contributes negligibly to the overall accuracy (as validated experimentally in
+Section 4.2). Among the remaining cases, only in case (I), where each RC vector
+has a different stable decision, will C 2n(a, b) be inconclusive, requiring additional
+repetitions. In the other two cases, without loss of generality, assume that the
+stable decision of the RC vector is a. Since the other vector is not RC with b,
+it must contain at least one outcome that differs from b (either a or producing
+a tie). As a result, the majority vote in the concatenated vector will favor a,
+and this consensus will remain unchanged (with high probability) as n increases
+because, according to Observation 1, the ordering will continue to be RC and
+consistently generate a. Thus, by detecting the RC ordering early and stopping
+as soon as a conclusive majority is reached, we significantly reduce the number
+of repetitions required while preserving decision accuracy.
+Example. Suppose the outcome vectors for a given instance are J 2(a, b) =
+(a, a) and J 2(b, a) = (b, b). For n = 1 and n = 2, we fall into case (I): it remains
+uncertain which ordering will be RC for larger n. However, at n = 3, we observe
+that only the first vector is RC: J 3(a, b) = (a, a, a) and J 3(b, a) = (b, b, a) (case
+(III)). Note that according to Observation 1, since the ordering (b, a) is not RC,
+with high probability the other ordering remains RC even for larger values of n,
+i.e., the ordering (a, b) will consistently generate a. Consequently, the consensus
+outcome stabilizes at a for all n ≥ 3.
+2.2 Confidence-Based Early Stopping
+In the early stopping method discussed in Section 2.1, when two contradicting
+RC vectors occur, i.e., case (I), the repetition must continue until a tie is broken.
+The challenge arises when the vectors remain contradictory even after reaching
+6 A. Vardasbi et al.
+the maximum number of repetitions. If we could predict this outcome in advance,
+we could declare such instances a tie sooner.
+To achieve this, let’s assume we can estimate the probability gap g = |Pa −Pb|
+between the two candidates based on a single sample of the paired judgment re-
+sults:
+(
+J(a, b), J(b, a)
+)
+, without directly knowing which candidate is more prob-
+able (since otherwise, no repetitions would be necessary). Let nM denote the
+maximum number of paired repetitions. If our estimated gap g is accurate, and
+we were to repeat the judgment for each ordering nM times, then for suffi-
+ciently large nM , we would observe approximately (1 − g)nM and (1 + g)nM
+of the minority and majority outcomes, respectively, in the concatenated vector
+of paired repeated judgments. In the worst-case scenario, the first (1 − g)nM
+paired judgments could fall into case (I) (as described in Section 2.1), leading
+to an inconclusive outcome. Therefore, at most (1 − g)nM + 1 paired repetitions
+are needed to guarantee a conclusive result.
+For now, assume we have access to an oracle that provides g for a given can-
+didate pair (a, b) and the LLM ranker. Our approach is as follows: We adapt the
+early stopping method in Section 2.1 by limiting the number of paired repeti-
+tions to (1 − g)nM + 1, instead of the full nM , where g is specific to the candidate
+pair instance.
+Confidence Gap. Now, we need to define the method that can be used to
+estimatetheprobabilitygap g = |Pa−Pb|.Forthis,weprompttheLLMjudgesto
+include a confidence value in their judgments, indicating their level of confidence
+in the generated answer [19]. Our experiments show a correlation between the
+confidence gap — i.e., the gap between the average generated confidence values
+of the LLM when outputting a compared to b — and the probability gap g. As
+such, we use the confidence gap to estimate the probability gap. To make the
+estimate data-driven, we sample a small percentage of instances (10%) to fit a
+linear model that predicts the probability gap from the confidence gap. When
+reporting the average number of calls (Table 3), we consider the number of calls
+for this training data to be 2 × nM (24 in our tests).
+Remark. Our notion of probability gap is inspired by prior research showing
+that the quality gap between candidates can influence the magnitude of position
+bias [15] [20] [17].
+3 Experimental Setup
+Datasets. We have used the following datasets in our LLM-as-a-judge experi-
+ments:
+– Re-rank: We used the test sets from the 2019 and 2020 TREC Deep Learn-
+ing (TREC-DL) competitions: TREC-DL 2019 and TREC-DL 2020, both
+of which provide dense human relevance annotations for each query. These
+datasets are based on the MS MARCO v1 document corpus. In total, there
+are 86 unique queries, with 1,449 sampled document pairs. For each query,
+we sampled documents from the top 100 retrieved by the original dataset
+Adaptive Repetition for Mitigating Position Bias in LLM-Based Ranking 7
+provider. Additionally, we ensured that each sampled document pair had a
+minimum relevance score gap of 2, as per the provided annotations.
+– Alignment: Following [20], we use four DPO (Direct Preference Optimiza-
+tion) datasets [13], where each dataset is composed of user feedback collected
+across various scenarios. Each prompt in these datasets is paired with a posi-
+tive (“chose”) and a negative (“reject”) answer, reflecting user preferences and
+rejections. The datasets include: (I) Emerton-DPO [10] with 839 samples,
+(II) Orca-DPO [11] with 923 samples, (III) Py-DPO [3] with 1003 samples,
+and (IV) Truthy-DPO [2] with 654 samples.
+Models. We run our experiments on three LLMs of varying capabilities and
+sizes: an open-source and two proprietary models of varying scales, from mid-
+sized to some of the largest publicly or commercially available LLMs. We refer
+these by LLM-1, LLM-2, and LLM-3.
+Remark. This study does not aim to compare these LLMs against each other.
+Instead, it seeks to demonstrate that repeated LLM calls can enhance ranking con-
+sistency across a spectrum of models, from compact to large-scale. The selected
+models are intentionally diverse in capacity to illustrate this effect comprehen-
+sively.
+Parameters. We set the maximum number of repetitions for the consensus
+judgment to 24 (nM = 12). While RC and PC values may slightly change with
+a higher repetition cap, we consider 24 repetitions to be beyond the practical
+threshold for LLM-based judgments. Moreover, our experiments show that over-
+all judgment accuracy plateaus after this point, indicating diminishing returns
+from additional repetitions. For all LLM calls, we set the temperature to 0.1
+to reduce variance in the model’s responses while still allowing some degrees
+of diversity. This choice aligns with prior work [15,20], which similarly adopted
+non-zero temperature values to avoid trivial or overly deterministic outputs.
+4 Results
+In this section, we first demonstrate that position bias (indicated by imperfect
+RC and PC values) in LLMs not only varies in magnitude but can also vary
+in direction within a single dataset. This leads to LLM preferences for earlier
+items in some judgment instances and for later items in others. Consequently,
+attempting to address position bias with a single treatment for each task results
+in suboptimal performance. This suggests that the most robust approach to
+mitigating a lack of RC and PC is to conduct a large number of paired repetitions
+and select the consensus judgment.
+Subsequently, we present the cost reduction results obtained from our early-
+stopping methods in Section 2, demonstrating how these reductions are achieved
+while preserving the robustness and accuracy of the consensus judgment.
+8 A. Vardasbi et al.
+Table 2: Comparison of bias metrics for different LLMs on different datasets.
+Dataset PC Primacy Biased Recency Biased
+LLM-1 LLM-2 LLM-3 LLM-1 LLM-2 LLM-3 LLM-1 LLM-2 LLM-3
+MSMarco 0.726 0.798 0.436 0.030 0.152 0.334 0.244 0.050 0.230
+Emerton-DPO 0.371 0.308 0.239 0.303 0.263 0.632 0.326 0.429 0.129
+Orca-DPO 0.547 0.462 0.325 0.295 0.247 0.552 0.158 0.292 0.123
+Py-DPO 0.694 0.557 0.313 0.219 0.229 0.650 0.086 0.214 0.037
+Truthy-DPO 0.787 0.673 0.680 0.188 0.120 0.222 0.025 0.208 0.099
+4.1 Preference Variation
+First, focusing on PC and RC parameters, we show that the bias of an LLM
+varies in direction for different judgment instances from the same dataset. We
+distinguish between three types of behaviors: 1. PC: The LLM shows no pref-
+erence for the position of candidates, demonstrating PC. 2. Primacy Biased:
+The LLM favors the first item in a pair in its prompt. 3. Recency Biased:
+The LLM favors the last item in a pair in its prompt. Table 2 shows the ratio of
+instances that fall within each category of behavior.
+While we categorize position bias into primacy and recency directions based
+on empirical patterns in model judgments, we refrain to claim a singular underly-
+ing cause. Position bias may arise from various architectural or representational
+factors,suchasthemodel’sattentiondynamics,tokenizationartifacts,orprompt
+formatting, that are difficult to disentangle, especially across different LLMs.
+Rather than assuming a fixed mechanism, our approach acknowledges the em-
+pirical presence of position bias and proposes a generalizable, instance-adaptive
+method to mitigate its effects. By observing that the direction and magnitude
+of bias vary across instances, we focus on robustness at inference time through
+dynamic repetition strategies, without relying on assumptions about model in-
+ternals. A deeper mechanistic understanding remains an important direction for
+future work, especially for developing complementary mitigation strategies.
+Among the datasets in Table 2, we observe that LLM-1 on Emerton-DPO
+and LLM-2 on both Orca-DPO and Py-DPO datasets exhibit nearly equal ra-
+tios of Primacy and Recency. Consequently, averaging the bias direction across
+all instances of these model-dataset pairs would misleadingly suggest that the
+models exhibit negligible position bias on these datasets. However, noticing the
+low Consistent ratios, we can see that this is not the case. These datasets would
+benefit the most from a per-instance bias treatment approach. On the other end
+of the spectrum, some model-dataset pairs exhibit a noticeably stronger bias in
+one direction. For example, LLM-3 shows a strong Primacy preference across all
+the datasets, while LLM-1 and LLM-2 display strong Recency and Primacy pref-
+erences over the MSMarco dataset, respectively. In these cases, a per-instance
+treatment for position bias, though still important, is less critical than in other
+scenarios.
+Adaptive Repetition for Mitigating Position Bias in LLM-Based Ranking 9
+Primacy Biased Recency Biased
+Model: LLM-1 Model: LLM-2 Model: LLM-3
+Density
+0.00 0.25 0.50 0.75 1.00
+0.0
+0.1
+0.2
+0.3
+0.4
+0.00 0.25 0.50 0.75 1.00
+0.0
+0.1
+0.2
+0.3
+0.4
+0.00 0.25 0.50 0.75 1.00
+0.0
+0.1
+0.2
+0.3
+0.4
+Probability Gap Probability Gap Probability Gap
+Fig.2: Histogram of the probability gap g = |Pa − Pb| on the MSMarco dataset
+for different LLMs. A probability gap of 0 with “Primacy Biased” means that the
+first candidate in the input is always the outcome. Higher values for probability
+gap means lower position bias.
+Fig. 2 provides a deeper view into the distribution of probability gaps for
+candidate pairs in the MSMarco dataset across different models. Notably, a sub-
+stantial portion of both Primacy and Recency biased pairs fall within the bracket
+[0, 0.2),indicatingastrongpositionbiasinmanyindividualjudgments.Crucially,
+these biases occur in both directions, highlighting that the direction of position
+bias is not the same across instances of the same dataset. This reinforces our
+earlier claim: dataset-level averages can obscure substantial instance-level varia-
+tion, and a single, static mitigation strategy is unlikely to be effective. Instead,
+a dynamic, per-instance approach is essential for robust judgment.
+Fig. 2 also highlights why our confidence-based early stopping method (Sec-
+tion 2.2) achieves better efficiency compared to the standard early stopping
+approach (Section 2.1). Recall that in the confidence-based method, the number
+of paired repetitions for each instance is bounded by (1 − g)nM + 1, where g is
+the estimated probability gap between the two candidates. As shown in the fig-
+ure, a noticeable number of candidate pairs have large probability gaps, both in
+the primacy and recency directions. For these high-gap instances, the stopping
+criterion triggers earlier, reducing the number of required LLM calls.
+4.2 Efficient Robust Bias Treatment
+Fig. 3 presents the main results of our work: a comparison of the accuracy of our
+early stopping methods normalized by the consensus judgment (which serves as
+the upper bound in accuracy). Additionally, Swap Once represents the scenario
+where each ordering is presented to the LLM only once, serving as the lower
+bound in accuracy while being the most cost-efficient approach.
+Theresultsshowthattheoriginalearly-stoppingmethod(Section2.1)matches
+the accuracy of the consensus judgment in all cases —i.e., reaching a normalized
+accuracy of 1—, while the confidence-based early stopping (Section 2.2) closely
+follows. Both methods significantly outperform the Swap Once approach in ac-
+10 A. Vardasbi et al.
+Swap Once Early Stopping Confidence-Based
+Task: Re-rank Task: Alignment
+Normalized Accuracy
+LLM-1 LLM-2 LLM-3
+0.85
+0.90
+0.95
+1.00
+LLM-1 LLM-2 LLM-3
+0.85
+0.90
+0.95
+1.00
+Fig.3: The accuracy of different methods for judgments, normalized by the con-
+sensusjudgmentastheskyline.Asbothearlystoppingmethodsareprobabilistic,
+there is non-zero probability that the accuracy of them exceeds that of the con-
+sensus judgment.
+Table 3: Average number of LLM calls per judgment instance.
+Alignment Re-rank
+LLM-1 LLM-2 LLM-3 LLM-1 LLM-2 LLM-3
+Swap Once 2 2 2 2 2 2
+Early Stopping 3.60 3.33 9.43 3.58 3.11 4.83
+Confidence-Based 2.69 2.59 4.71 2.65 2.43 2.93
+Consensus Outcome 24 24 24 24 24 24
+curacy. These improvements come from selectively increasing repetitions only
+for harder instances. Specifically, instances that exhibit PC (Table 2) require
+just one paired repetition to reach peak accuracy, making all methods as effec-
+tive as the consensus judgment for these cases. However, for non-PC instances,
+Swap Once is not enough to achieve a robust judgment, necessitating additional
+repetitions.
+The significance of these results becomes evident when considering the aver-
+agenumberofrequiredLLMcallspresentedinTable3.WeobservethattheEarly
+Stopping method, despite reaching the same accuracy as the consensus judg-
+ment, reduces the average number of LLM calls by more than 81%. Moreover,
+the Confidence-Based method further reduces the average number of LLM calls
+by an average of 87% compared to consensus judgment, requiring just slightly
+more than two calls but achieves significantly higher accuracy than Swap Once.
+Adaptive Repetition for Mitigating Position Bias in LLM-Based Ranking 11
+5 Related Work
+Recent studies have investigated position bias and repeat inconsistency, e.g., [15]
+[17]. These studies have found that position bias is not random; its magnitude
+and direction can vary across different tasks and models. Notably, the quality
+gap between solutions significantly influences the extent of this bias. Similar
+findings are also reported in other research, e.g., [5] [7] [4] [6] [20] [22].
+Several strategies have been proposed to mitigate position bias in LLM-based
+evaluations. A great number of studies propose to shuffle the order of texts be-
+fore judgment and average the scores, e.g., [8] [23] [15] [16] [1]. Building on these
+insights, we introduced an adaptive, instance-specific approach to repetition-
+based judgment refinement, that, instead of using a fixed number of repetitions,
+dynamically adjusts the number of repetitions based on instance difficulty, in-
+creasing repetitions for harder cases to boost accuracy while reducing overall
+computational costs. In contrast to the shuffle and repeat approach, [9] proposes
+to split the candidates into meaningful segments and merge them back together
+to reduce the effect of position bias in LLM evaluator. While effective in its con-
+text, this approach is fundamentally different from ours and targets a distinct
+mitigation mechanism; thus, it is not directly comparable as a baseline to our
+method.
+Another line of research takes a mechanistic approach to mitigate position
+bias by analyzing LLM internals to identify and adjust the components respon-
+sible for such biases [7] [18] [21]. While these methods aim to provide a universal
+correction, our findings suggest that a single treatment is suboptimal due to
+the varying direction and magnitude of position bias across instances. Instead,
+our approach dynamically adapts to each judgment instance, ensuring a more
+targeted and effective mitigation strategy.
+6 Conclusion
+In this paper, we explored the impact of position bias in LLMs on judgment
+consistency and proposed a novel early-stopping method to reduce computa-
+tional costs while maintaining robust and accurate consensus judgments. Our
+experimental results demonstrate the effectiveness of early stopping in minimiz-
+ing LLM calls without significantly sacrificing accuracy, making it a promising
+approach for large-scale applications.
+Looking ahead, there are several avenues for future work. First, further in-
+vestigations could focus on analyzing the reasons behind the varying direction
+of position bias within a single dataset. Understanding these underlying factors
+could lead to more precise treatments for position bias. Additionally, extend-
+ing our early-stopping methods to more complex judgment scenarios, such as
+multi-item comparisons, could further enhance efficiency without compromising
+accuracy. Lastly, our observation of consistency when the inherent judgment
+aligns with position bias could be tested for other types of bias.
+12 A. Vardasbi et al.
+References
+1. Chen, D., Chen, R., Zhang, S., Liu, Y., Wang, Y., Zhou, H., Zhang, Q., Wan,
+Y., Zhou, P., Sun, L.: Mllm-as-a-judge: Assessing multimodal llm-as-a-judge with
+vision-language benchmark (2024), https://arxiv.org/abs/2402.04788
+2. Durbin, J.: truthy-dpo-v0.1. https://huggingface.co/datasets/jondurbin/
+truthy-dpo-v0.1/tree/main (2023), accessed: 17-Feb-2025
+3. Durbin, J.: py-dpo-v0.1. https://huggingface.co/datasets/jondurbin/
+py-dpo-v0.1/tree/main (2024), accessed: 17-Feb-2025
+4. Gu, J., Jiang, X., Shi, Z., Tan, H., Zhai, X., Xu, C., Li, W., Shen, Y., Ma, S.,
+Liu, H., Wang, S., Zhang, K., Wang, Y., Gao, W., Ni, L., Guo, J.: A survey on
+llm-as-a-judge (2024), http://arxiv.org/abs/2411.15594v4
+5. Guo, Y., Guo, M., Su, J., Yang, Z., Zhu, M., Li, H., Qiu, M., Liu, S.S.: Bias in
+large language models: Origin, evaluation, and mitigation (2024), http://arxiv.
+org/abs/2411.10915v1
+6. Li, D., Jiang, B., Huang, L., Beigi, A., Zhao, C., Tan, Z., Bhattacharjee, A., Jiang,
+Y., Chen, C., Wu, T., Shu, K., Cheng, L., Liu, H.: From generation to judgment:
+Opportunities and challenges of llm-as-a-judge (2024), http://arxiv.org/abs/
+2411.16594v6
+7. Li, H., Chen, J., Ai, Q., Chu, Z., Zhou, Y., Dong, Q., Liu, Y.: Calibraeval: Cali-
+brating prediction distribution to mitigate selection bias in llms-as-judges (2024),
+http://arxiv.org/abs/2410.15393v1
+8. Li, J., Sun, S., Yuan, W., Fan, R.Z., Zhao, H., Liu, P.: Generative judge for eval-
+uating alignment (2023), https://arxiv.org/abs/2310.05470
+9. Li, Z., Wang, C., Ma, P., Wu, D., Wang, S., Gao, C., Liu, Y.: Split and merge:
+Aligning position biases in llm-based evaluators. In: Proceedings of the 2024 Con-
+ference on Empirical Methods in Natural Language Processing. pp. 11084–11108
+(2024)
+10. Léo, Y.: emerton_dpo_pairs_judge. https://huggingface.co/datasets/yleo/
+emerton_dpo_pairs_judge/tree/main (2024), accessed: 17-Feb-2025
+11. Mukherjee, S., Mitra, A., Jawahar, G., Agarwal, S., Palangi, H., Awadallah, A.:
+Orca: Progressive learning from complex explanation traces of gpt-4 (2023), https:
+//arxiv.org/abs/2306.02707
+12. Qin, Z., Jagerman, R., Hui, K., Zhuang, H., Wu, J., Yan, L., Shen, J., Liu, T., Liu,
+J., Metzler, D., Wang, X., Bendersky, M.: Large language models are effective text
+rankers with pairwise ranking prompting (2024), http://arxiv.org/abs/2306.
+17563v2
+13. Rafailov, R., Sharma, A., Mitchell, E., Ermon, S., Manning, C.D., Finn, C.: Direct
+preference optimization: Your language model is secretly a reward model (2024),
+https://arxiv.org/abs/2305.18290
+14. Robinson, J., Rytting, C.M., Wingate, D.: Leveraging large language models for
+multiple choice question answering (2024), http://arxiv.org/abs/2210.12353v3
+15. Shi, L., Ma, C., Liang, W., Ma, W., Vosoughi, S.: Judging the judges: A system-
+atic study of position bias in llm-as-a-judge (2024), http://arxiv.org/abs/2406.
+07791v7
+16. Sottana, A., Liang, B., Zou, K., Yuan, Z.: Evaluation metrics in the era of GPT-
+4: Reliably evaluating large language models on sequence to sequence tasks. In:
+Bouamor, H., Pino, J., Bali, K. (eds.) Proceedings of the 2023 Conference on
+EmpiricalMethodsinNaturalLanguageProcessing.pp.8776–8788.Associationfor
+Computational Linguistics, Singapore (Dec 2023). https://doi.org/10.18653/
+v1/2023.emnlp-main.543, https://aclanthology.org/2023.emnlp-main.543/
+Adaptive Repetition for Mitigating Position Bias in LLM-Based Ranking 13
+17. Wang, P., Li, L., Chen, L., Cai, Z., Zhu, D., Lin, B., Cao, Y., Liu, Q., Liu, T., Sui,
+Z.: Large language models are not fair evaluators (2024), http://arxiv.org/abs/
+2305.17926v2
+18. Wang, Z., Zhang, H., Li, X., Huang, K.H., Han, C., Ji, S., Kakade, S.M., Peng,
+H., Ji, H.: Eliminating position bias of language models: A mechanistic approach
+(2024), http://arxiv.org/abs/2407.01100v2
+19. Xiong, M., Hu, Z., Lu, X., Li, Y., Fu, J., He, J., Hooi, B.: Can llms express their
+uncertainty?anempiricalevaluationofconfidenceelicitationinllms(2024), https:
+//arxiv.org/abs/2306.13063
+20. Ye, J., Wang, Y., Huang, Y., Chen, D., Zhang, Q., Moniz, N., Gao, T., Geyer, W.,
+Huang, C., Chen, P.Y., Chawla, N.V., Zhang, X.: Justice or prejudice? quantifying
+biases in llm-as-a-judge (2024), http://arxiv.org/abs/2410.02736v2
+21. Zheng, C., Zhou, H., Meng, F., Zhou, J., Huang, M.: Large language models are
+not robust multiple choice selectors (2024), http://arxiv.org/abs/2309.03882v4
+22. Zhu, B., Frick, E., Wu, T., Zhu, H., Ganesan, K., Chiang, W.L., Zhang, J., Jiao, J.:
+Starling-7b:Improvinghelpfulnessandharmlessnesswithrlaif.In:FirstConference
+on Language Modeling (2024)
+23. Zhu, L., Wang, X., Wang, X.: Judgelm: Fine-tuned large language models are
+scalable judges (2023), https://arxiv.org/abs/2310.17631

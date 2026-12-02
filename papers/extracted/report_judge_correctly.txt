@@ -1,0 +1,1901 @@
+How to Correctly Report LLM-as-a-Judge Evaluations
+Chungpa Lee† 1 Thomas Zeng 2 Jongwon Jeong 2 Jy-yong Sohn 1 Kangwook Lee 2 3 4
+Abstract
+Large language models (LLMs) are widely used
+as scalable evaluators of model responses in lieu
+of human annotators. However, imperfect sensi-
+tivity and specificity of the LLM judges induce
+bias in naive evaluation scores. We propose a sim-
+ple plug-in framework that corrects this bias and
+enables statistically principled uncertainty quan-
+tification. Our framework constructs confidence
+intervals that account for uncertainty from both
+the test dataset and a human-labeled calibration
+dataset. Additionally, it uses an adaptive strategy
+to allocate calibration samples for tighter intervals.
+Importantly, we characterize parameter regimes
+defined by the true evaluation score and the LLM
+judge’s sensitivity and specificity in which our
+LLM-based evaluation yields more reliable esti-
+mates than human-only evaluation. Moreover, we
+show that our framework remains unbiased under
+distribution shift between the test and calibration
+datasets, in contrast to existing approaches.
+1. Introduction
+The use of large language models (LLMs) as judges has
+become a low-cost and scalable alternative to human evalua-
+tion across various tasks (Zheng et al., 2023; Liu et al., 2023;
+Wang et al., 2023; Li et al., 2025; Gu et al., 2024). A com-
+mon practice is to summarize such evaluations by the frac-
+tion of responses that the LLM judges as ‘correct’, denoted
+by ˆp. However, this seemingly simple reporting practice
+is statistically problematic (Bross, 1954; Schwartz, 1985;
+Forman, 2005; Angelopoulos et al., 2023a; Boyeau et al.,
+2025; Fraser, 2024; Albinet, 2025). Because LLM judg-
+ments are noisy, the raw score ˆp generally differs from the
+true accuracy and can lead to unreliable conclusions (Wang
+et al., 2024; Koo et al., 2024; Huang et al., 2025).
+†Work done while visiting the University of Wisconsin–
+Madison. 1Yonsei University, Korea 2University of Wisconsin–
+Madison, USA 3KRAFTON, Korea 4Ludo Robotics, Korea. Corre-
+spondence to: Jy-yong Sohn <jysohn1108@yonsei.ac.kr>, Kang-
+wook Lee <kangwooklee@krafton.com>.
+Proceedings of the 43 rd International Conference on Machine
+Learning, Seoul, South Korea. PMLR 306, 2026. Copyright 2026
+by the author(s).
+correct
+(Z = 1)
+incorrect
+(Z = 0)
+judge thinks
+correct
+( ˆZ = 1)
+judge thinks
+incorrect
+( ˆZ = 0)
+truth
+(
+Z
+) LLM evaluation ( ˆZ )
+1 − q
+1
+1 − q
+0
+q1 (sensitivity)
+q0 (specificity)
+Figure 1. LLM judgments with error rates 1 − q1 and 1 − q0, where
+q1 and q0 are the LLM’s sensitivity and specificity, respectively.
+To understand the source of bias in the raw judgment score
+ˆp, we first examine how an LLM judge can make errors on
+individual responses. As illustrated in Figure 1, an LLM
+may incorrectly label an ‘incorrect’ response as ‘correct’,
+or conversely, mislabel a ‘correct’ response as ‘incorrect’.
+Let q1 and q0 denote the probabilities that the LLM cor-
+rectly judges ‘correct’ and ‘incorrect’ responses, respec-
+tively. These quantities correspond to the sensitivity q1 and
+specificity q0 of the LLM judge.
+The bias can be seen even in a simple extreme case. Suppose
+that q1 = 1 and q0 = 0. Then the LLM judges every re-
+sponse as ‘correct’, so the raw LLM judgment score satisfies
+ˆp = 1 regardless of the true accuracy θ.
+In general, whenever the LLM is imperfect (q0 + q1 < 2),
+the expected value of ˆp deviates from the true accuracy θ:
+E[ˆp] = θ + (1 − q0 + 1 − q1)
+( 1−q0
+1−q0 +1−q1 − θ
+)
+.
+This expression shows that ˆp has positive bias at low values
+of θ and negative bias at high values of θ; see Section 5 for
+details. Figure 2a illustrates this behavior for an LLM judge
+with 1 − q0 = 0.3 and 1 − q1 = 0.1. In this case, E[ˆp] over-
+estimates θ when θ < 0.75 (blue line) and underestimates it
+when θ > 0.75 (red line). These two directions of bias arise
+from the two types of judgment errors (green arrows). A
+high probability of incorrectly rejecting a ‘correct’ response,
+corresponding to a large 1 − q1, induces negative bias at
+high accuracies. Conversely, a high probability of incor-
+rectly accepting an ‘incorrect’ response, corresponding to a
+large 1 − q0, induces positive bias at low accuracies.
+This issue is not merely theoretical. As LLM-based evalu-
+ation becomes more widely used, reported improvements
+1
+arXiv:2511.21140v4  [cs.LG]  31 May 2026
+How to Correctly Report LLM-as-a-Judge Evaluations
+0.0 0.2 0.4 0.6 0.8 1.0
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Expected value of p
+1-q0
+1-q1Overestimation
+Underestimation
+(a) Raw LLM-based estimator ˆp
+ෝ𝒑 ෡𝜽 CI
+calibration dataset
+Q. 𝟒 + 𝟕 = ? A. 𝟏𝟏
+× 𝒎𝟎Q. 𝟒 + 𝟕 = ? A. 𝟑
+× 𝒎𝟏
+LLM
+as a judge
+ෝ𝒒𝟎
+ෝ𝒒𝟏
+specificity of the LLM judge
+(accuracy on incorrect responses)
+our code:
+point_estimator (𝒑, 𝒒𝟎, 𝒒𝟏)
+confidence_interval (𝒑, 𝒒𝟎, 𝒒𝟏, 𝒏, 𝒎𝟎, 𝒎𝟏)
+sensitivity of the LLM judge
+(accuracy on correct responses) (b) Our bias-correction method
+0.0 0.2 0.4 0.6 0.8 1.0
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Expected value of 
+Unbiased estimator
+95% CI (c) Bias-corrected estimator ˆθ
+Figure 2. Bias and its adjustment in LLM-based judgment under imperfect LLM evaluators (1 − q0 = 0.3 and 1 − q1 = 0.1). (a) When
+the true accuracy θ is low (θ < 0.75), the expected value of the raw LLM-based estimator E[ˆp] overestimates θ, whereas when θ is high
+(θ > 0.75), it underestimates θ. (b) By accounting for the LLM judge’s sensitivity q1 and specificity q0, we obtain the bias-corrected
+estimator ˆθ and its confidence interval (CI). We estimate q1 and q0 using a calibration dataset with true labels from human evaluators paired
+with LLM judgments. Here, n, m0, and m1 denote the test-set size, the number of calibration samples whose true label is incorrect (e.g.,
+4 + 7 = 3), and the number of calibration samples whose true label is correct (e.g., 4 + 7 = 11), respectively. (c) The resulting estimator
+ˆθ is unbiased when the true values of q0 and q1 are known, or when a sufficiently large calibration dataset is available. A plug-in Python
+implementation of this procedure is provided at https://github.com/UW-Madison-Lee-Lab/LLM-judge-reporting.
+may reflect bias from judgment errors rather than genuine
+model gains. Since different evaluation procedures can in-
+duce biases of different magnitudes and directions, some
+apparent advances may arise from evaluation artifacts. This
+motivates careful comparison of LLM-based evaluation re-
+sults and highlights the need for bias adjustment.
+Fortunately, this bias can be corrected. When q1 and q0
+are known, a classical result (Rogan & Gladen, 1978) pro-
+vides an exact adjustment. When they are unknown, they
+can be estimated from a calibration dataset with human-
+evaluated labels, and the resulting estimates ˆq1 and ˆq0 can
+be substituted into the correction formula. This leads to the
+bias-corrected estimator ˆθ illustrated in Figure 2c.
+More broadly, several bias-correction methods have been
+studied for imperfect evaluators. In particular, prediction-
+powered inference (Angelopoulos et al., 2023a;b) provides
+a general framework that extends beyond categorical out-
+comes and can yield estimators with lower variance; see
+also Kloos et al. (2021); Chen et al. (2026). However, we
+show that existing methods can become biased under dis-
+tribution shift between the test and calibration datasets, a
+setting that can arise in LLM-as-a-judge evaluation (Jung
+et al., 2024). In contrast, the estimator ˆθ based on Rogan
+& Gladen (1978) remains unbiased under such shifts. We
+therefore adopt this estimator and focus our analysis on ˆθ.
+Since ˆθ can have higher variance than some existing alterna-
+tives, we further propose an adaptive strategy for allocating
+calibration samples, which reduces its variance and shortens
+the corresponding confidence interval.
+In this paper, we provide a statistical framework for cor-
+rectly reporting LLM-as-a-judge evaluations, as outlined in
+Figure 2b. We summarize our key contributions below:
+• In Section 4, we introduce the bias-corrected estimator
+for the true accuracy θ, derive the confidence interval,
+and further propose an adaptive strategy for allocating
+calibration samples that reduces its length. In Section 5,
+we establish theoretical guarantees for our method.
+• In Section 6, we characterize parameter regimes defined
+by q1, q0, and θ in which our estimator has smaller vari-
+ance than that obtained from human-only evaluation. We
+also examine where contemporary LLM-as-a-judge ap-
+proaches fall within these regimes.
+• In Section 7, we validate our method through extensive
+Monte Carlo simulations and real-world LLM-as-a-judge
+evaluations on the Chatbot Arena benchmark.
+• In Section 8, we show that estimators from existing bias-
+correction methods can still be biased under distribution
+shift between the test and calibration datasets, whereas
+our estimator remains unbiased under such shifts.
+2. Related Work
+Statistical Reliability in LLMs’ Evaluation. Recent ef-
+forts have sought to formalize the statistical reliability of
+language model evaluations. While frameworks for calcu-
+lating error bars and confidence intervals in benchmarks ex-
+ist (Miller, 2024), they assume that LLM evaluators provide
+true labels. However, this assumption does not hold in the
+LLM-as-a-judge setting, where imperfect judges introduce
+bias into LLM-based scores. Recent works have examined
+these biases across various contexts, including natural lan-
+guage inference and test-time compute scaling (Godbole &
+Jia, 2025; Mukherjee et al., 2025; Feng et al., 2025). Aligned
+with this line of work, we propose a bias-corrected estimator
+together with statistically sound confidence intervals.
+2
+How to Correctly Report LLM-as-a-Judge Evaluations
+Estimation Methods to Mitigate Bias. To address bias
+arising from imperfect evaluators (e.g., diagnostic or screen-
+ing tests, or LLM-based judges), Rogan & Gladen (1978)
+proposed an adjustment that corrects prevalence estimates
+when sensitivity and specificity are known. Subsequent
+work has developed more general frameworks, most no-
+tably Prediction-Powered Inference (Angelopoulos et al.,
+2023a;b; Zrnic & Cand`es, 2024; Broska et al., 2025; Boyeau
+et al., 2025), which leverages a small set of true labels to
+improve estimation, as well as conditional calibration esti-
+mators (Buonaccorsi, 2010; Kloos et al., 2021; Meertens
+et al., 2022); see Section 8 for details. While these methods
+offer distinct advantages, such as variance reduction (Kloos
+et al., 2021; Chen et al., 2026), our approach builds on Ro-
+gan & Gladen (1978); Lang & Reiczigel (2014), adopting
+distributional assumptions that remain valid under shifts
+between the calibration and test datasets and are particularly
+well-suited to the LLM-as-a-judge setting.
+3. Problem Setup: LLM-as-a-Judge
+We consider the problem of evaluating responses based on
+human judgment. For example, each instance consists of
+a question and a corresponding response produced by a
+given model.1 We focus on binary evaluations, where each
+response is judged as either ‘correct’ or ‘incorrect’. In
+Appendix B, we discuss an extension to evaluations with
+more than two categories, such as grading or rating-scale
+evaluation.
+We assume that humans can assess whether a response is
+‘correct’ or ‘incorrect’.2 This assessment is formalized by
+a ground-truth labeling function z : X → {0, 1}, where
+z(x) = 1 indicates that humans judge the response in in-
+stance x to be ‘correct’, and z(x) = 0 otherwise. Applying
+the function to a random instance X induces a binary ran-
+dom variable Z = z(X).
+Our goal is to estimate the true accuracy of the responses
+with respect to human judgment, defined as
+θ := Pr(Z = 1) = E[Z]. (1)
+Test Distribution and LLM-Based Judgment. Let P
+denote the distribution over test instances to be evaluated. In
+practice, instead of relying on human annotators, an LLM
+fLLM is used as a judge. Let ˆZ := fLLM(X) ∈ {0, 1}
+denote the LLM’s judgment, where ˆZ = 1 indicates that the
+LLM marks the response as ‘correct’, and ˆZ = 0 otherwise.
+1The model producing the response may be an LLM, but rule-
+based or statistical models are also possible.
+2We assume that human disagreement is absent or resolved by
+a predefined protocol, and treat human evaluation as the ground
+truth. Extensions that explicitly model human disagreement are
+discussed as future work in Appendix A.
+Let [n] := {1, · · · , n}, where n denotes the test-set size.
+Given a test dataset {xi}i∈[n] sampled independently and
+identically from P, the LLM produces predictions ˆzi :=
+fLLM(xi). The quantity reported in practice is the empirical
+fraction of instances judged as ‘correct’ by the LLM:
+ˆp := 1 n ∑ i∈[n] ˆzi. (2)
+This estimator targets the probability p := Pr( ˆZ = 1) that
+the LLM judges a test instance as ‘correct’.
+However, the LLM’s judgment ˆZ does not necessarily coin-
+cide with the human-evaluated true label Z. We characterize
+the LLM judge using the following parameters:
+q1 := Pr( ˆZ = 1 | Z = 1), q0 := Pr( ˆZ = 0 | Z = 0), (3)
+which correspond to the sensitivity (true positive rate) and
+specificity (true negative rate) of the LLM judge, respec-
+tively (Forman, 2008; Lang & Reiczigel, 2014). Conse-
+quently, the LLM may incorrectly reject responses that are
+truly ‘correct’ with probability 1 − q1, or accept responses
+that are truly ‘incorrect’ with probability 1 − q0. Unless
+the LLM is perfectly accurate (i.e., q0 = q1 = 1), the naive
+estimator ˆp in (2) is generally a biased estimator of θ.
+Calibration Distribution and Estimation of Sensitivity
+and Specificity. Let Q denote the distribution over cali-
+bration instances. Unlike the test dataset, each calibration
+instance is evaluated by both humans and the LLM judge,
+so that both the true label Z and the corresponding LLM
+judgment ˆZ are observable.
+Let m denote the calibration-set size, and let m1 and m0
+denote the numbers of calibration instances with zj = 1 and
+zj = 0, respectively, so that m = m0 + m1. The index
+j distinguishes calibration instances from test instances in-
+dexed by i. Using the calibration dataset, we estimate the
+sensitivity q1 and specificity q0 of the LLM judge in (3) as
+ˆq1 :=
+∑
+j∈[m] 1{ˆzj =1,zj =1}
+m1 , ˆq0 :=
+∑
+j∈[m] 1{ˆzj =0,zj =0}
+m0 ,
+where 1{·} denotes the indicator function. In the main
+analysis, we assume P = Q. In Section 8, we relax this
+assumption and consider distribution shift, where P ̸= Q.
+Problem Statement. Because the LLM judge is imperfect,
+the naive estimator ˆp is generally biased for the true accuracy
+θ defined in (1), i.e., E[ˆp] ̸= θ. Moreover, existing LLM-
+as-a-judge evaluations typically report this point estimate
+without quantifying uncertainty via confidence intervals.
+Our objective is therefore twofold: (i) to construct a bias-
+corrected estimator of the true accuracy θ, and (ii) to provide
+statistically sound confidence intervals that reflect uncer-
+tainty arising from both the test and calibration datasets.
+3
+How to Correctly Report LLM-as-a-Judge Evaluations
+4. Method to Correctly Report
+LLM-as-a-Judge Evaluations
+In this section, we present a bias-corrected estimator ˆθ and a
+confidence interval for LLM-as-a-judge evaluations. We fur-
+ther propose an adaptive allocation strategy for constructing
+the calibration dataset that reduces the confidence interval
+length. Derivations and theoretical guarantees for the pro-
+posed method are provided in Section 5.
+4.1. Mitigating Bias in Point Estimator
+We begin with the setting in which the sensitivity q1 and
+specificity q0 in (3) are known. In this case, an unbiased
+estimator of the true accuracy θ in (1) is given by
+ˆθ ⏐⏐ q0, q1 = ˆp + q0 − 1 q0 + q1 − 1 . (4)
+In realistic settings, these parameters q1 and q0 are unknown
+and must be estimated from a calibration dataset. Substi-
+tuting estimates ˆq1 and ˆq0 into (4) gives the bias-corrected
+estimator (Rogan & Gladen, 1978; Lang & Reiczigel, 2014):
+ˆθ = ˆp + ˆq0 − 1 ˆq0 + ˆq1 − 1 . (5)
+4.2. Uncertainty Quantification via Confidence Interval
+To quantify uncertainty in ˆθ, we derive a confidence interval
+for θ that incorporates variance contributions from both the
+test and calibration datasets (Lang & Reiczigel, 2014):
+˜θ + d˜θ
+± zα
+vuu√ ˜p(1− ˜p) ˜n + ( 1 − ˜θ )2 · ˜q0 (1−˜q0 ) ˜m0 + ˜θ2 · ˜q1 (1−˜q1 ) ˜m1
+(˜q0 + ˜q1 − 1)2
+,(6)
+where values outside the interval [0, 1] are truncated to 0 or
+1. Here, zα denotes the (1 − α/2) quantile of the standard
+normal distribution, e.g., z0.05 = 1.96, and the adjusted
+quantities are defined as
+˜n = n + z2 α, ˜m0 = m0 + 2, ˜m1 = m1 + 2,
+˜p = n· ˆp+z2 α /2 n+z2α , ˜q0 = m0 ·ˆq0 +1 m0 +2 ,
+˜q1 = m1 ·ˆq1 +1 m1 +2 , ˜θ = ˜p+˜q0 −1 ˜q0 +˜q1 −1 , (7)
+d˜θ = 2z2 α
+(
+−(1 − ˜θ) · ˜q0 (1−˜q0 ) ˜m0 + ˜θ · ˜q1 (1−˜q1 ) ˜m1
+)
+. (8)
+The confidence interval in (6) reflects uncertainty from both
+the test and calibration datasets through ˜n, ˜m0, and ˜m1. As
+these sample sizes increase, the terms inside the square root
+decrease, resulting in a shorter confidence interval for θ. Be-
+cause LLM-as-a-judge evaluations can be run at scale with
+102 103 104
+Calibration set size (m)
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30Confidence interval length
+p = 0.3
+p = 0.5
+p = 0.7
+p = 0.9
+Figure 3. Confidence-interval length versus calibration-set size
+under ˆq0 = 0.7, ˆq1 = 0.9, and n → ∞. We consider four test-set
+cases in which the naive estimator ˆp takes one of the values in
+{0.3, 0.5, 0.7, 0.9}. Dashed curves correspond to calibration sets
+with symmetric allocation across label types (m0 = m1), while
+solid curves correspond to calibration sets using the adaptive allo-
+cation strategy in Algorithm 1, which results in shorter intervals.
+minimal cost, the test-set size n can often be made extremely
+large. In the limit n → ∞, test-set uncertainty vanishes, and
+the interval length is determined solely by the calibration
+sample sizes m0 and m1. This observation enables practi-
+tioners to target a desired interval length and determine the
+minimal calibration budget required to achieve it.
+Figure 3 illustrates how the confidence-interval length de-
+creases as the calibration dataset grows. The dashed curves
+correspond to calibration datasets with m0 = m1. For
+example, when ˆp = 0.3 is estimated from the test set and
+ˆq0 = 0.7, ˆq1 = 0.9 (red dashed curve), achieving an interval
+shorter than 0.1 requires m ≈ 200 calibration examples.
+Allocation Strategy to Reduce Confidence-Interval
+Length. Furthermore, as the calibration dataset is col-
+lected independently, its label composition can sometimes
+be influenced through sampling strategies. As a result, asym-
+metric label sizes (m0 ̸= m1) are feasible. This flexibility
+matters because the two label types typically contribute
+asymmetrically to the overall uncertainty, so an imbalanced
+allocation can reduce the interval length.
+Motivated by the benefits of asymmetric allocation, we
+introduce an adaptive allocation strategy in Algorithm 1.
+The algorithm first collects a small pilot calibration set (e.g.,
+mpilot = 10 per label type) to obtain preliminary estimates
+˜q0 and ˜q1. It then computes the empirical error ratio (1 −
+˜q0)/(1 − ˜q1) and combines it with the test-set estimate ˆp
+to determine an allocation (m0, m1) that approximately
+minimizes the confidence-interval length in (6). As shown
+by the solid curves in Figure 3, this adaptive allocation
+gives shorter intervals under a fixed calibration budget than
+symmetric allocation. The optimality of this strategy in
+minimizing the confidence-interval length under a fixed
+calibration budget is established in the following section.
+4
+How to Correctly Report LLM-as-a-Judge Evaluations
+5. Theoretical Justification of Our Method
+We provide theoretical justification for the method proposed
+in Section 4, including derivations, bias analysis, and opti-
+mality of the allocation strategy.
+5.1. Mitigating Bias in Point Estimator
+We compare the bias-corrected estimator ˆθ in (5) with the
+naive estimator ˆp in (2). By the law of total probability,
+E[ˆp] = p = (q0 + q1 − 1) · θ + (1 − q0). (9)
+Thus, E[ˆp] = θ for all θ if and only if the LLM judge is
+perfect (i.e., q0 = q1 = 1); otherwise, ˆp is biased. When
+q0 + q1 < 2, the expectation can be rewritten as
+E[ˆp] = θ + (2 − q0 − q1)
+(
+1−q0
+2−q0 −q1 − θ
+)
+,
+which makes the direction of the bias explicit: when the true
+accuracy θ is smaller than the threshold 1−q0 2−q0 −q1 , the esti-
+mator ˆp exhibits a positive bias, i.e., E[ˆp] > θ; conversely,
+when θ exceeds this threshold, the bias becomes negative.
+Bias-Corrected Estimator. Assuming q0 + q1 > 1, in-
+verting the above relation in (9) gives the estimator in (4).
+Replacing q0 and q1 with their empirical estimates ˆq0 and
+ˆq1 gives the bias-corrected estimator ˆθ in (5).
+When q0 and q1 are known, ˆθ is unbiased. When they are
+estimated from a calibration dataset, ˆθ can exhibit bias. Nev-
+ertheless, the following result shows that ˆθ attains smaller
+bias than the naive estimator ˆp in (2) as the calibration-set
+size grows. All proofs are provided in Appendix E.
+Proposition 5.1. Suppose that m := 2m0 = 2m1 and that
+q := q0 = q1 with 0.5 < q ≤ 1. For sufficiently large
+m ≳ 2q/(2q − 1)2, the absolute bias of ˆθ in (1) is always
+smaller than that of ˆp in (2) for all θ ∈ [0, 1].
+Even when ˆq0 and ˆq1 are estimated from data, ˆθ has smaller
+bias than ˆp for sufficiently large calibration sets, with the
+required size depending on the LLM judge’s sensitivity and
+specificity: fewer samples suffice when the LLM has high
+sensitivity and specificity (q ≈ 1), while substantially more
+are required as these approach chance level (q ≈ 0.5).
+5.2. Uncertainty Quantification via Confidence Interval
+We quantify uncertainty in ˆθ arising from two sources: the
+test dataset used to estimate p and the calibration dataset
+used to estimate q0 and q1. Applying the delta method and
+the binomial variance formulas for ˆp, ˆq0, and ˆq1, we obtain
+the asymptotic variance
+Var
+(ˆθ ) = ˆp(1−ˆp) n + (1− ˆθ)2 · ˆq0 (1−ˆq0 ) m0 + ˆθ2 · ˆq1 (1−ˆq1 ) m1
+(ˆq0 + ˆq1 − 1)2 . (10)
+A detailed derivation is provided in Appendix E.1.
+Based on this variance, we construct a confidence interval
+for θ using the “add two successes and two failures” ad-
+justed Wald approach (de Laplace, 1820; Agresti & Coull,
+1998; Brown et al., 2001; Lang & Reiczigel, 2014). Specifi-
+cally, we replace ˆp, ˆq0, and ˆq1 with their adjusted versions
+˜p, ˜q0, and ˜q1, as defined in (7). These adjustments can be in-
+terpreted as adding one (or z2 α/2) success and one (or z2 α/2)
+failure to each estimate, improving coverage accuracy for
+small sample sizes (Agresti & Caffo, 2000). Substituting
+the estimates gives the confidence interval in (6).
+The adjustment also induces a small shift in the interval
+center (i.e., d˜θ in (8)) due to the dependence of ˆθ on ˆq0 and
+ˆq1. Its effect on interval length is negligible and therefore
+ignored. See Lang & Reiczigel (2014) for details.
+Optimal Allocation for Minimizing Confidence-Interval
+Length. We characterize the optimal allocation of cali-
+bration samples across label types under a fixed budget for
+minimizing the confidence-interval length. To this end, we
+define the error ratio κ := (1 − ˜q0)/(1 − ˜q1).
+Proposition 5.2. Suppose that ˜q0 and ˜q1 are close to 1.
+Then the minimum length of the confidence interval defined
+in (6) is achieved when ˜m0 ≈ (1/˜p − 1)√κ · ˜m1.
+This result provides guidance for allocating calibration sam-
+ples between the two label types. In particular, when the
+LLM judge is less accurate at identifying ‘correct’ responses
+(i.e., when κ is small) or when the naive estimator ˜p, the
+proportion of test-set responses judged as ‘correct’ by the
+LLM, is large, more calibration samples should be allocated
+to estimating ˜q1 to minimize the interval length, resulting
+in an optimal allocation with m0 < m1. In practice, we ap-
+proximate the optimal allocation using Algorithm 1, which
+estimates the error ratio ˆκ from a pilot calibration sample
+and allocates m0 and m1 according to Proposition 5.2.
+6. When Are LLM-as-a-Judge Evaluations
+Preferable to Human-Only Evaluation?
+In Section 5, we show that a human-labeled calibration
+dataset is essential for reliable LLM-as-a-judge evaluation
+because it enables bias correction. This raises a natural
+question: If human annotators are available, why not instead
+estimate the target accuracy θ directly from the human-only
+evaluation on the test set?
+Suppose that a fixed evaluation budget of m human an-
+notations is available. One could either (a) use these m
+annotations to construct a calibration dataset for estimating
+the LLM-judge’s sensitivity and specificity, and then apply
+bias correction to LLM-based evaluations, or (b) apply them
+directly to m test instances to estimate the true accuracy
+5
+How to Correctly Report LLM-as-a-Judge Evaluations
+from human evaluation alone. We compare these two strate-
+gies and show that LLM-as-a-judge evaluation with our
+correction method can be statistically more efficient than
+human-only evaluation in certain parameter regimes.
+Parameter Regimes Where LLM-as-a-Judge Achieves
+Lower Variance. Human-only evaluation relies on a lim-
+ited annotation budget, which restricts how many test in-
+stances can be evaluated and therefore limits how much
+the variance of the estimator can be reduced. In contrast,
+LLM-as-a-judge evaluation can be applied to an arbitrarily
+large test set at negligible marginal cost, so that the domi-
+nant uncertainty stems from bias correction based on a finite
+calibration set. These differences reflect a trade-off between
+a costly, near-perfect oracle that can be queried on a small
+number of instances, versus an inexpensive but imperfect or-
+acle that can be deployed at scale. Importantly, as the judge
+becomes more reliable (i.e., as q0 and q1 approach one),
+calibration-induced uncertainty diminishes. Consequently,
+by aggregating large-scale LLM judgments with appropriate
+bias correction, it is possible to obtain an estimator whose
+variance is smaller than that of human-only evaluation.
+0.75 0.80 0.85 0.90 0.95 1.00
+Sensitivity and specificity (q1 = q0)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0True accuracy ( )
+LLM-as-a-judge
+with our method
+Var( )  Var( )
+Human-only
+evaluation
+Var( ) >  Var( )
+Figure 4. Comparison of variances between the LLM-as-a-judge
+estimator under our correction method, ˆθ in (7), and the human-
+only estimator, ˆϕ in Proposition 6.1, when q1 = q0 and m → ∞.
+Shaded regions indicate regimes where our LLM-as-a-judge evalu-
+ation is preferable to human-only evaluation in terms of variance.
+See Appendix D for asymmetric cases where q0 ̸= q1.
+Figure 4 visualizes this comparison. The shaded regions
+indicate parameter regimes over q0, q1, and θ where the bias-
+corrected LLM-as-a-judge estimator has smaller variance
+than the human-only estimator. The variance advantage is
+most pronounced around θ = 1/2, where the intrinsic uncer-
+tainty of binary evaluation is largest, and the shaded region
+expands as the LLM judge becomes more accurate. The
+following proposition formalizes these parameter regimes.
+Proposition 6.1. Let M1 ∼ Binomial(m, θ) denote the
+number of ‘correct’ responses from human evaluation, and
+define the human-only estimator ˆϕ := M1/m. Let ˆθ be the
+bias-corrected estimator in (7), where m instances are used
+for calibration, and an infinite number of instances (n →
+∞) are used for testing with LLM-as-a-judge. Fix δ ∈ (0, 1)
+and define ϵ :=
+√
+log(2/δ)
+2m . If ϵ < min{θ, 1 − θ}, then with
+probability at least 1 − δ, Var(ˆθ) ≤ Var( ˆϕ) whenever
+θ(1−θ) ≥ 1 (q0 +q1−1)2
+(
+(1−θ)2 q0 (1−q0 )
+1−θ−ϵ +θ2 q1 (1−q1 ) θ−ϵ ) . (11)
+Moreover, as m → ∞, the sufficient condition in (11) be-
+comes necessary and sufficient. If q := q0 = q1, the condi-
+tion reduces to
+θ ∈
+[
+1
+2 −
+√
+1
+2 − 1 4(2q−1)2 , 1 2 + √ 1 2 − 1 4(2q−1)2 ] .
+It is worth clarifying why human-only evaluation can still
+exhibit variance even if the true label of every test instance
+is evaluated and therefore known. The quantity of interest
+is the true accuracy of the test distribution, i.e., the expected
+value of the true label indicating whether an instance is
+‘correct’. In practice, we observe a random sample of m
+instances from the test distribution, and different samples
+of size m result in different empirical accuracies. Thus, the
+variance of the estimator arises from subsampling the test
+distribution, not from uncertainty in individual labels.
+Positioning Contemporary LLM-as-a-Judge Approaches
+in the Parameter Regimes. To contextualize Proposi-
+tion 6.1, we examine where current LLM judges fall within
+the parameter regimes characterized above. We use the
+Chatbot Arena benchmark described later in Section 7.2,
+and estimate each judge’s sensitivity q1 and specificity q0
+by treating human preference labels as ground truth. Exper-
+imental details are provided in Appendix G.
+0.5 0.6 0.7 0.8 0.9 1.0
+Specificity (q0)
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0Sensitivity (q1)
+Claude Opus 4.6
+Claude Sonnet 4.6
+Claude Haiku 4.5
+GPT-4.1
+GPT-4.1 mini
+GPT-4.1 nano
+Gemini 3 Flash
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Interval length of 
+where Var( ) Var( )
+Figure 6. Estimated sensitivity q1 and specificity q0 of seven con-
+temporary LLM-as-a-judge models on Chatbot Arena pairwise
+comparisons between Alpaca-13B and other models. Each
+point corresponds to one judge. The grayscale background in-
+dicates the range of θ values where calibrated LLM-as-a-judge
+evaluation has lower variance than human-only evaluation, accord-
+ing to Proposition 6.1. Darker shades indicate a wider such range.
+Figure 6 maps the estimated sensitivity and specificity of
+each judge onto the (q0, q1) space. The grayscale back-
+ground indicates the range of θ values for which the condi-
+tion in Proposition 6.1 holds. Darker shades correspond to
+a wider range of θ values where calibrated LLM-as-a-judge
+evaluation has lower variance than human-only evaluation.
+6
+How to Correctly Report LLM-as-a-Judge Evaluations
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 5. Monte Carlo simulation for estimating θ under an imperfect LLM judge with (q0, q1) = (0.7, 0.9). We evaluate estimators
+across 21 values of θ ∈ [0, 1], each visualized as a single point. Figure 5a reports the results from a single run, while Figure 5b and
+Figure 5c summarize averages computed over 10,000 replications. All experiments use a test dataset of size n = 1000 and a calibration
+dataset of size m = 200, and we use an equal allocation m0 = m1 for Figure 5a and Figure 5b. (a) The naive estimator ˆp in (2) exhibits
+bias, while the bias-corrected estimator ˆθ in (5) closely recovers the true accuracy θ across all values. Shaded regions represent the 95%
+confidence intervals (CI). (b) Across all θ, the coverage probability of the confidence interval remains consistently close to the nominal
+95% level. (c) Given a fixed calibration budget of m = 200, we compare two allocation strategies: an equal split (m0 = m1) and the
+allocation proportional to m0 ∝ (1/ˆp − 1)√κ · m1 by using Algorithm 1. The proposed allocation gives shorter confidence intervals.
+In this Chatbot Arena setting, none of the judges we evaluate
+falls inside the favorable region, so human-only evaluation
+still retains a variance advantage on this benchmark. How-
+ever, stronger judges, such as Claude-Opus-4.6, lie
+closer to the boundary of the favorable region, suggesting
+that the variance advantage of calibrated LLM-based evalu-
+ation may become attainable as judge quality improves.
+This conclusion depends not only on the LLM judge but also
+on the evaluation task. For easier tasks, the same judge can
+achieve higher sensitivity and specificity, and may therefore
+enter the favorable region. Appendix I shows a result on the
+AlpacaEval benchmark (Li et al., 2023), where the condition
+already holds when using GPT-4.1-mini as the judge.
+7. Empirical Validation of Our Method
+We validate the theoretical results in Section 5 through
+Monte Carlo simulations and real-world benchmarks.
+7.1. Monte Carlo Simulation
+We evaluate the proposed method under the following pa-
+rameter configuration. The LLM judge is characterized
+by (q0, q1) = (0.7, 0.9), and the true accuracy varies over
+θ ∈ {0, 0.05, 0.10, . . . , 1}, yielding 21 settings. This asym-
+metric choice of (q0, q1) illustrates a realistic scenario where
+sensitivity and specificity differ. For each (q0, q1, θ), we
+generate a test dataset of size n = 1000 and a calibra-
+tion dataset of total size m = 200, with equal allocation
+m0 = m1 unless stated otherwise.
+We report the naive estimator ˆp in (2) and its confidence
+interval, as well as the bias-corrected estimator ˆθ in (5)
+with the confidence interval in (6). Each configuration is
+replicated 10,000 times to evaluate accuracy, coverage, and
+interval length. Additional results across broader (q0, q1)
+values are provided in Appendix J.
+Results. Figure 5a compares ˆp and ˆθ in a single simulation
+run. The naive estimator ˆp is biased, particularly overesti-
+mating the true accuracy θ when θ is small. In contrast, the
+bias-corrected estimator ˆθ closely matches the true accuracy
+across all values of θ, consistent with Proposition 5.1.
+Figure 5b reports the empirical coverage probability of the
+confidence interval based on ˆp and the proposed confidence
+interval in (6). The interval based on ˆp attains near-zero cov-
+erage except at a few values of θ. In contrast, the proposed
+interval achieves coverage close to the nominal 95% level
+across all values of θ. These results confirm that our confi-
+dence interval provides reliable uncertainty quantification.
+To evaluate the benefit of optimal allocation, we compare
+symmetric allocation (m0 = m1 = 100) with the allocation
+produced by Algorithm 1 under a fixed calibration budget of
+m = 200. Algorithm 1 approximately follows the optimal
+allocation in Proposition 5.2, and Figure 5c shows that it
+yields shorter confidence intervals than symmetric alloca-
+tion. This benefit is consistent across broader choices of
+(q0, q1) with q0 + q1 > 1, as shown in Appendix J.
+7.2. Chatbot Arena Benchmark
+We evaluate our method on the Chatbot Arena bench-
+mark (Chiang et al., 2024), where users vote on which of
+two anonymous models provides the better response to the
+same prompt. These pairwise comparisons are aggregated
+into each model’s win rate, defined as the probability that
+the target model’s response is preferred over its opponent’s.
+We consider six target models studied in Zheng et al.
+(2023): Alpaca-13B (Taori et al., 2023), Claude-v1,
+FastChat-T5-3B, GPT-4, LLaMA-13B (Touvron
+et al., 2023), and Vicuna-13B (Chiang et al., 2023). For
+7
+How to Correctly Report LLM-as-a-Judge Evaluations
+Alpaca-13BClaude-v1
+FastChat-T5-3B
+GPT-4
+LLaMA-13BVicuna-13B
+0.05
+0.00
+0.05
+0.10
+Bias
+p
+Ours ( )
+Figure 7. Average bias of win-rate estimates for six models on
+Chatbot Arena, averaged over 100 random test (90%) / calibration
+(10%) splits. We compare the naive LLM-based estimator ˆp in (2)
+with our bias-corrected estimator ˆθ in (5), using GPT-4.1-mini
+as the judge. The proposed method reduces bias for all models.
+Table 1. Empirical coverage of the 95% confidence intervals in (6)
+and average interval lengths for Chatbot Arena win-rate estimates.
+Model Alpaca Claude FastChat-T5 GPT-4 LLaMA Vicuna
+Coverage 96% 95% 97% 97% 99% 99%
+CI length 0.193 0.262 0.256 0.210 0.267 0.178
+each target model, we construct response pairs consisting of
+one response generated by the target model and one response
+generated by a randomly selected opponent model. Chat-
+bot Arena provides human preference labels for these pairs,
+which we treat as ground truth for computing the target
+model’s true win rate θ. We then apply GPT-4.1-mini
+as an LLM judge to the same pairs to obtain LLM-judged
+preference labels, and compute the naive estimator ˆp in (2)
+and our bias-corrected estimator ˆθ in (5).
+For each trial, we randomly split the human-labeled pairs
+into a test set (90%) and a calibration set (10%). We estimate
+the judge’s sensitivity and specificity on the calibration set,
+and evaluate the bias of ˆp and ˆθ on the held-out test set. We
+repeat this procedure 100 times with independent random
+splits and report results averaged across trials.
+Results. Figure 7 shows the average bias in win-rate es-
+timation for each model on the Chatbot Arena benchmark.
+The naive estimator ˆp exhibits non-negligible bias across
+all six models, whereas our estimator ˆθ reduces bias toward
+zero. Table 1 reports the coverage of the proposed 95% con-
+fidence intervals, which remains close to or slightly above
+the nominal level across models, indicating valid uncer-
+tainty quantification. Overall, our method provides a simple
+and practical bias-correction procedure for LLM-as-a-judge
+evaluation that requires only a small calibration dataset.
+Appendix K provides additional Chatbot Arena results
+using Gemini-3-Flash, Claude-Haiku-4.5, and
+GPT-4.1 as LLM judges, which show the same trend as in
+Figure 7. It also shows that raw LLM judgments can distort
+the ground-truth ranking of models based on Chatbot Arena
+win rates computed from human preference labels, while
+our estimator improves ranking recovery in such cases.
+8. Robust Estimation under Distribution Shift
+As mentioned in Section 1, a variety of bias-correction meth-
+ods have been proposed for imperfect evaluators, typically
+under the assumption P = Q between the test distribution P
+and the calibration distribution Q. When this assumption is
+violated, bias correction can fail.
+In practice, however, not every marginal or conditional prob-
+ability under P need coincide with its counterpart under Q.
+Instead, only certain conditional distributions of the data-
+generating process may remain invariant across P and Q,
+while others may change. We therefore clarify which proba-
+bilistic assumptions are plausibly shared between P and Q
+in practice. Under minimal assumptions that are realistic
+in LLM-as-a-judge evaluation, we then characterize which
+methods remain unbiased under distribution shift.
+Data-Generating Process for LLM-as-a-Judge Eval-
+uation. LLM-as-a-judge evaluation can be formalized
+through a data-generating process consisting of two proba-
+bilistic components: the marginal distribution of true labels
+Pr(Z), which is determined by the dataset, and the con-
+ditional behavior of the LLM judge, Pr( ˆZ | Z, ξ). Here,
+ξ denotes auxiliary factors that may influence judgments,
+such as response length or stylistic attributes (Zhou et al.,
+2023; Dubois et al., 2024).
+In this section, we only assume that the judge’s behavior
+depends on the true label and that it remains invariant across
+the test and calibration datasets:
+PrP( ˆZ | Z) = PrQ( ˆZ | Z).
+This assumption is motivated by common practice in LLM-
+as-a-judge evaluation, where the same LLM judge and
+prompting strategy are used for both the test and calibration
+datasets. In Appendix A, we discuss how this assumption
+can be relaxed to allow the judge behavior to depend on addi-
+tional covariates ξ, namely PrP( ˆZ | Z, ξ) = PrQ( ˆZ | Z, ξ).
+In contrast, we consider the true label distributions to differ:
+PrP(Z) ̸= PrQ(Z). (12)
+Such distribution shift can arise because datasets are col-
+lected in different ways: calibration datasets are constructed
+to analyze how the judge makes errors, whereas test datasets
+reflect realistic evaluation scenarios (Jung et al., 2024).
+Since calibration datasets require costly human annotation,
+they are collected in advance and remain fixed over time. By
+contrast, test data are often collected online or arrive in mul-
+tiple batches, each potentially having a different underlying
+true accuracy. Consequently, the true label distribution of
+the test data can differ from that of the calibration data.
+Under this setup, Bayes’ rule implies
+Pr(Z | ˆZ) ∝ Pr( ˆZ | Z) Pr(Z),
+8
+How to Correctly Report LLM-as-a-Judge Evaluations
+Table 2. Existing bias-correction estimators for EP[Z]. Here, P denotes the test distribution and Q the calibration distribution. Estimators
+(ii)–(iv) rely on the assumption that PrP(Z) = PrQ(Z), whereas our estimator in (v) remains valid when PrP(Z) ̸= PrQ(Z).
+Name Estimation formula Assumption
+(i) Naive estimator (ˆp in (2)) EP[ ˆZ] PrP(Z) = PrP( ˆZ)
+(ii) Calibration-only estimator EQ[Z] PrP(Z) = PrQ(Z)
+(iii) Difference estimator (used in Prediction-Powered Inference) EP[ ˆZ] + EQ[Z − ˆZ] PrP(Z − ˆZ) = PrQ(Z − ˆZ)
+(iv) Conditional calibration estimator PrQ(Z | ˆZ) EP[ ˆZ] PrP(Z | ˆZ) = PrQ(Z | ˆZ)
+(v) Misclassification-adjusted estimator (Ours; ˆθ in (5)) ( PrQ( ˆZ | Z) )−1 EP[ ˆZ] PrP( ˆZ | Z) = PrQ( ˆZ | Z)
+showing that the posterior distribution depends on Pr(Z).
+Consequently, a shift in Pr(Z) generally induces a shift in
+the posterior, i.e., PrP(Z | ˆZ) ̸= PrQ(Z | ˆZ). Estimators
+that assume invariance of Pr(Z | ˆZ) are therefore sensitive
+to the distribution shift described in (12).
+Implicit Assumptions of Existing Estimators. Follow-
+ing prior work (Kloos et al., 2021; Meertens et al., 2022),
+we compare five point estimators for estimating the true
+accuracy θ in (1) under the test distribution, that is, EP[Z].
+To facilitate comparison, we define
+Z := (Z, 1 − Z)⊤, ˆZ := ( ˆZ, 1 − ˆZ)⊤,
+and let Pr( ˆZ | Z) and Pr(Z | ˆZ) denote the confusion and
+calibration matrices, respectively. For example, the (a, b)-th
+entry of the confusion matrix is [Pr( ˆZ | Z)]a,b := Pr([ ˆZ]a |
+[Z]b), where [ ˆZ]a denotes the a-th component of ˆZ.
+Under this notation, the problem can be reformulated as
+estimating EP[Z]. Table 2 summarizes estimators consid-
+ered in prior work. The estimator in (i) is equivalent to
+ˆp in (2), since EP[ ˆZ] = ( ˆp, 1 − ˆp )⊤ , and it does not use
+the calibration distribution Q. In contrast, the estimators in
+(ii)–(v) use calibration data and rely on assumptions that
+certain probabilities are equal between P and Q. Moreover,
+the estimator in (iii) coincides with the estimator used in
+Prediction-Powered Inference (Angelopoulos et al., 2023a).
+Lastly, the estimator in (v) corresponds to our estimator ˆθ
+in (5), and its equivalence is shown in Appendix E.3.
+Effect of Distribution Shift on Estimator Bias. Most
+existing estimators rely on invariance assumptions that fail
+under the distribution shift in true accuracy described in
+(12), even when the judge’s conditional behavior remains
+unchanged. In particular, the estimators in (ii)–(iv) re-
+quire invariance of the marginal distribution Pr(Z), which
+is violated when PrP(Z) ̸= PrQ(Z). In contrast, the
+misclassification-adjusted estimator in (v) depends only on
+the conditional distribution Pr( ˆZ | Z) and does not rely on
+the marginal distribution Pr(Z).
+Following the Monte Carlo simulation in Section 7, we
+examine estimator behavior under distribution shift. We
+consider a setting where the test and calibration datasets
+0.6 0.8 1.0 1.2 1.4
+Distribution-shift ratio ( / )
+0.3
+0.2
+0.1
+0.0
+0.1
+0.2
+0.3
+Bias
+Estimator
+(i)
+(iii)
+Ours (v)
+(ii)
+(iv)
+Figure 8. Effects of distribution shift PrP(Z) ̸= PrQ(Z) on
+estimator bias. We fix the true accuracy of the test distribution at
+θP = 0.5 and vary the true accuracy of the calibration distribution
+as θQ ∈ [0.25, 0.75], corresponding to a distribution-shift ratio
+from 0.5 to 1.5. The misclassification-adjusted estimator in (v),
+used in our method, remains unbiased under this shift.
+share the same conditional judge behavior, while the cali-
+bration accuracy varies as θQ ∈ [0.25, 0.75], with the test
+accuracy held fixed at θP = 0.5.
+Figure 8 reports the resulting biases of each estimator. As
+established in previous sections, the naive estimator in (i)
+is biased in this setting. Estimators (ii)–(iv) also exhibit
+bias when θP ̸= θQ, whereas the misclassification-adjusted
+estimator in (v), used in our method, remains unbiased.
+Additional simulation details are provided in Appendix H.
+9. Conclusion
+In LLM-as-a-judge evaluation, noisy judgments can induce
+bias in naive estimates. We thus introduce a bias-corrected
+estimator and provide statistically sound confidence inter-
+vals. To further reduce interval length, we show that calibra-
+tion design using the proposed algorithm, which allocates
+samples across response types, can be an effective strategy.
+Beyond bias correction, we show that when the LLM judge
+is sufficiently accurate, our framework can achieve lower
+variance than human-only evaluation. Moreover, under a
+mild and realistic assumption on the LLM judge, our estima-
+tor remains unbiased and robust to distribution shift between
+the test and calibration datasets. Several directions for fu-
+ture work are discussed in Appendix A. We hope this work
+contributes to more reliable, interpretable, and transparent
+practices for LLM-based evaluation.
+9
+How to Correctly Report LLM-as-a-Judge Evaluations
+Acknowledgements
+This work was supported by the National Science Foun-
+dation (NSF) Award DMS-2023239, the NSF CAREER
+Award CCF-2339978, an Amazon Research Award, and a
+grant from FuriosaAI. In addition, it was supported by the
+National Research Foundation of Korea (NRF) grant funded
+by the Korean Ministry of Science and ICT (MSIT) (RS-
+2024-00345351, RS-2024-00408003), by the Institute of In-
+formation & Communications Technology Planning & Eval-
+uation (IITP) grant funded by MSIT (RS-2023-00259934,
+RS-2025-02283048, RS-2026-25544647), and by the Brain
+Korea 21 program funded by the Korean Ministry of Educa-
+tion and the NRF (BK21 FOUR, No. 5199990913980).
+Impact Statement
+This paper advances the field of machine learning by improv-
+ing the statistical reliability of LLM-as-a-judge evaluations.
+By correcting bias from imperfect LLM evaluators and pro-
+viding uncertainty quantification, our work helps reduce the
+risk of misleading performance claims and supports more
+rigorous evaluation practices. The contribution is method-
+ological and does not introduce new models that affect users
+but instead strengthens existing evaluation pipelines. We
+view the broader societal impact as positive.
+References
+Agresti, A. and Caffo, B. Simple and effective confidence
+intervals for proportions and differences of proportions
+result from adding two successes and two failures. The
+American Statistician, 54(4):280–288, 2000.
+Agresti, A. and Coull, B. A. Approximate is better than
+“exact” for interval estimation of binomial proportions.
+The American Statistician, 52(2):119–126, 1998.
+Albinet, F. Why LLMs can actually judge other
+LLMs (and it’s not cheating), 2025. URL
+https://franck-albi-net.pla.sh/post/
+llm-as-a-judge.
+Angelopoulos, A. N., Bates, S., Fannjiang, C., Jordan, M. I.,
+and Zrnic, T. Prediction-powered inference. Science, 382
+(6671):669–674, 2023a.
+Angelopoulos, A. N., Duchi, J. C., and Zrnic, T. PPI++:
+Efficient prediction-powered inference. arXiv preprint,
+2023b.
+Boyeau, P., Angelopoulos, A. N., Li, T., Yosef, N., Malik,
+J., and Jordan, M. I. Autoeval done right: Using synthetic
+data for model evaluation. In International Conference
+on Machine Learning, 2025.
+Broska, D., Howes, M., and van Loon, A. The mixed
+subjects design: Treating large language models as poten-
+tially informative observations. Sociological Methods &
+Research, 2025.
+Bross, I. Misclassification in 2 x 2 tables. Biometrics, 10
+(4):478–486, 1954.
+Brown, L. D., Cai, T. T., and DasGupta, A. Interval estima-
+tion for a binomial proportion. Statistical Science, 16(2):
+101–133, 2001.
+Buonaccorsi, J. P. Measurement error: models, methods,
+and applications. Chapman and Hall/CRC, 2010.
+Chen, Y. T., Lu, S., Li, S., Guo, M., and Li, S. Efficient
+inference for noisy LLM-as-a-judge evaluation. arXiv
+preprint, 2026.
+Chiang, W.-L., Li, Z., Lin, Z., Sheng, Y., Wu, Z., Zhang,
+H., Zheng, L., Zhuang, S., Zhuang, Y., Gonzalez,
+J. E., Stoica, I., and Xing, E. P. Vicuna: An open-
+source chatbot impressing GPT-4 with 90%* ChatGPT
+quality, 2023. URL https://lmsys.org/blog/
+2023-03-30-vicuna/.
+Chiang, W.-L., Zheng, L., Sheng, Y., Angelopoulos, A. N.,
+Li, T., Li, D., Zhu, B., Zhang, H., Jordan, M., Gonzalez,
+J. E., and Stoica, I. Chatbot arena: An open platform for
+evaluating LLMs by human preference. In International
+Conference on Machine Learning, 2024.
+de Laplace, P. S. Th´eorie analytique des probabilit´es, vol-
+ume 7. Courcier, 1820.
+Dorfman, R. A note on the δ-method for finding variance
+formulae. Biometric Bulletin, 1938.
+Dubois, Y., Liang, P., and Hashimoto, T. Length-controlled
+AlpacaEval: A simple debiasing of automatic evaluators.
+In Conference on Language Modeling, 2024.
+Feng, Y., Wang, S., Cheng, Z., Wan, Y., and Chen, D. Are
+we on the right way to assessing LLM-as-a-judge? arXiv
+preprint, 2025.
+Forman, G. Counting positives accurately despite inaccu-
+rate classification. In European Conference on Machine
+Learning, 2005.
+Forman, G. Quantifying counts and costs via classification.
+Data Mining and Knowledge Discovery, 17(2):164–206,
+2008.
+Fraser, C. Estimating how many there are of something
+when you can’t see them all perfectly, 2024. URL
+https://colin-fraser.net.
+10
+How to Correctly Report LLM-as-a-Judge Evaluations
+Godbole, A. and Jia, R. Verify with caution: The pitfalls
+of relying on imperfect factuality metrics. In Findings
+of the Association for Computational Linguistics: ACL
+2025, 2025.
+Gu, G., Jiang, X., Shi, Z., Tan, H., Zhai, X., Xu, C., Li, W.,
+Shen, Y., Ma, S., Liu, H., Wang, S., Zhang, K., Wang, Y.,
+Gao, W., Ni, L., and Guo, J. A survey on LLM-as-a-judge.
+The Innovation, 2024.
+Huang, H., Bu, X., Zhou, H., Qu, Y., Liu, J., Yang, M.,
+Xu, B., and Zhao, T. An empirical study of LLM-as-a-
+judge for LLM evaluation: Fine-tuned judge model is
+not a general substitute for GPT-4. In Findings of the
+Association for Computational Linguistics: ACL 2025,
+2025.
+Jung, J., Brahman, F., and Choi, Y. Trust or escalate: LLM
+judges with provable guarantees for human agreement.
+arXiv preprint, 2024.
+Kloos, K., Meertens, Q., Scholtus, S., and Karch, J. Compar-
+ing correction methods to reduce misclassification bias.
+In Artificial Intelligence and Machine Learning, pp. 64–
+90. Springer International Publishing, 2021.
+Koo, R., Lee, M., Raheja, V., Park, J. I., Kim, Z. M., and
+Kang, D. Benchmarking cognitive biases in large lan-
+guage models as evaluators. In Findings of the Associa-
+tion for Computational Linguistics: ACL 2024, 2024.
+Lang, Z. and Reiczigel, J. Confidence limits for prevalence
+of disease adjusted for estimated sensitivity and speci-
+ficity. Preventive Veterinary Medicine, 113(1):13–22,
+2014.
+Li, D., Jiang, B., Huang, L., Beigi, A., Zhao, C., Tan, Z.,
+Bhattacharjee, A., Jiang, Y., Chen, C., Wu, T., Shu, K.,
+Cheng, L., and Liu, H. From generation to judgment:
+Opportunities and challenges of LLM-as-a-judge. In
+Conference on Empirical Methods in Natural Language
+Processing, 2025.
+Li, X., Zhang, T., Dubois, Y., Taori, R., Gulrajani, I.,
+Guestrin, C., Liang, P., and Hashimoto, T. B. Alpacae-
+val: An automatic evaluator of instruction-following
+models. https://github.com/tatsu-lab/
+alpaca_eval, 5 2023.
+Liu, Y., Iter, D., Xu, Y., Wang, S., Xu, R., and Zhu, C. G-
+eval: NLG evaluation using GPT-4 with better human
+alignment. In Conference on Empirical Methods in Natu-
+ral Language Processing, 2023.
+Meertens, Q., Diks, C., Van Den Herik, H., and Takes, F.
+Improving the output quality of official statistics based on
+machine learning algorithms. Journal of Official Statis-
+tics, 38(2):485–508, 2022.
+Miller, E. Adding error bars to evals: A statistical approach
+to language model evaluations. arXiv preprint, 2024.
+Mukherjee, A., Bullo, M., Basu, D., and G¨und¨uz, D. Test-
+time verification via optimal transport: Coverage, roc, &
+sub-optimality. arXiv preprint, 2025.
+Rogan, W. J. and Gladen, B. Estimating prevalence from
+the results of a screening test. American Journal of Epi-
+demiology, 107(1):71–76, 1978.
+Schwartz, J. E. The neglected problem of measurement error
+in categorical data. Sociological Methods & Research, 13
+(4):435–466, 1985.
+Taori, R., Gulrajani, I., Zhang, T., Dubois, Y., Li,
+X., Guestrin, C., Liang, P., and Hashimoto, T. B.
+Stanford Alpaca: An instruction-following LLaMA
+model. https://github.com/tatsu-lab/
+stanford_alpaca, 2023.
+Touvron, H., Lavril, T., Izacard, G., Martinet, X., Lachaux,
+M.-A., Lacroix, T., Rozi`ere, B., Goyal, N., Hambro, E.,
+Azhar, F., et al. LLaMA: Open and efficient foundation
+language models. arXiv preprint, 2023.
+Ver Hoef, J. M. Who invented the delta method? The
+American Statistician, 66(2):124–127, 2012.
+Wang, J., Liang, Y., Meng, F., Sun, Z., Shi, H., Li, Z., Xu, J.,
+Qu, J., and Zhou, J. Is ChatGPT a good NLG evaluator?
+a preliminary study. In New Frontiers in Summarization
+Workshop, 2023.
+Wang, P., Li, L., Chen, L., Cai, Z., Zhu, D., Lin, B., Cao,
+Y., Kong, L., Liu, Q., Liu, T., and Sui, Z. Large language
+models are not fair evaluators. In Annual Meeting of the
+Association for Computational Linguistics, 2024.
+Zheng, L., Chiang, W.-L., Sheng, Y., Zhuang, S., Wu, Z.,
+Zhuang, Y., Lin, Z., Li, Z., Li, D., Xing, E., Zhang,
+H., Gonzalez, J. E., and Stoica, I. Judging LLM-as-a-
+judge with mt-bench and chatbot arena. In Conference
+on Neural Information Processing Systems, 2023.
+Zhou, J., Lu, T., Mishra, S., Brahma, S., Basu, S., Luan, Y.,
+Zhou, D., and Hou, L. Instruction-following evaluation
+for large language models. arXiv preprint, 2023.
+Zrnic, T. and Cand`es, E. J. Cross-prediction-powered infer-
+ence. arXiv preprint, 2024.
+11
+How to Correctly Report LLM-as-a-Judge Evaluations
+A. Limitations and Future Work
+Limitations. Our analysis has several limitations. First, we treat human evaluation as the ground truth and assume that
+human disagreement is absent or resolved by a predefined protocol. In settings where human preferences are inherently
+subjective or annotators systematically disagree, the target quantity may need to be defined in terms of a distribution over
+human judgments. Second, the main text focuses on binary evaluations, although Appendix B shows how the same correction
+principle extends to evaluations with more than two categories. Third, our unbiasedness result relies on the invariance of the
+judge behavior between the test and calibration distributions, namely PrP( ˆZ | Z) = PrQ( ˆZ | Z). This assumption may be
+violated if nuisance factors such as response length, style, or prompt type affect the LLM judge differently across datasets.
+Finally, as shown in Section 6, the current LLM judges we evaluate do not always fall in the regime where calibrated
+LLM-as-a-judge evaluation has lower variance than human-only evaluation. Thus, the statistical advantage of LLM-based
+evaluation depends on both the quality of the judge and the difficulty of the evaluation task.
+Future Work. Several directions remain for future work.
+(1) Our framework could be combined with existing methods for mitigating bias in LLM judges, such as prompt-based
+debiasing, judge fine-tuning, or preference optimization. These methods aim to improve the judge itself, whereas our method
+corrects the final evaluation score after the judge has produced its labels. Thus, the two approaches are complementary. If a
+debiasing method improves the judge, our framework can directly benefit through improved sensitivity and specificity. At
+the same time, our method provides uncertainty quantification and robustness guarantees under distribution shift, which are
+not typically provided by judge-level debiasing methods alone. A useful direction is therefore to study how these methods
+can be combined, and to quantify how much judge-level debiasing improves the calibrated estimator.
+(2) Our method can be extended to account for auxiliary factors that influence LLM-as-a-judge evaluations beyond the true
+label Z. While our current analysis assumes that the LLM evaluation ˆZ depends only on the true label Z, in practice it may
+also be affected by nuisance factors ξ, such as response length or stylistic attributes. This extension could also provide a
+way to model human disagreement by treating annotator-level variation as an additional factor. More generally, one may
+allow both the confusion matrix PrQ( ˆZ | Z, ξ) and the LLM evaluation EP[ ˆZ | ξ] to depend on such factors. For example,
+one may estimate separate confusion matrices across strata of ξ, such as short and long responses, perform bias adjustment
+within each group, and then aggregate across strata.
+(3) The proposed method can be extended to evaluations with more than two categories by generalizing
+(
+PrQ( ˆZ |
+Z)
+)−1
+EP[ ˆZ] in Section 8. In this case, Z and ˆZ can be represented as probability vectors over multiple response categories.
+Such an extension increases the number of calibration parameters, so additional structure on the confusion matrix PrQ( ˆZ | Z)
+may be required for stable estimation. We provide a simple version of this extension in Appendix B.
+(4) It would also be useful to study whether annotated preference data can be used to improve the judge itself, for example
+through direct preference optimization or related methods. This direction is complementary to our focus on correcting
+evaluations from a frozen LLM judge. Such judge adaptation may improve sensitivity and specificity, while our framework
+can still correct the remaining bias in the final evaluation score.
+B. Extension to Evaluations with More Than Two Categories
+We mainly focus on binary evaluations, where each response is judged as either ‘correct’ or ‘incorrect’. However, some
+evaluation protocols use more than two categories. We therefore briefly show that the same correction principle extends
+naturally to such settings through a confusion matrix over multiple categories.
+Multi-category correction. Suppose that each response is assigned one of k categories. Let Z ∈ [k] denote the human-
+evaluated true label, and let ˆZ ∈ [k] denote the label assigned by the LLM judge. Following the notation in Section 8, we
+represent these labels as one-hot vectors, Z := eZ ∈ Rk and ˆZ := e ˆZ ∈ Rk, where ea denotes the a-th basis vector.
+The target quantity is the distribution of human-evaluated true labels under the test distribution P, namely θ := EP[Z]. In
+contrast, the naive LLM-based estimator targets the distribution of LLM judgments, EP[ ˆZ]. Thus, as in the binary case,
+directly reporting the raw LLM-judged label distribution can be biased for the human-evaluated true label distribution.
+12
+How to Correctly Report LLM-as-a-Judge Evaluations
+To correct this bias, define the confusion matrix of the LLM judge as PrQ( ˆZ | Z) ∈ Rk×k, whose (a, b)-th entry is
+[
+PrQ( ˆZ | Z) ] a,b := PrQ( ˆZ = a | Z = b).
+This matrix is the multi-category analogue of the sensitivity and specificity parameters q1 and q0 in (3). Under the same
+type of invariance assumption used in Section 8, namely PrP( ˆZ | Z) = PrQ( ˆZ | Z), we have EP[ ˆZ] = PrQ( ˆZ | Z)EP[Z].
+Therefore, when PrQ( ˆZ | Z) is nonsingular, our adjusted estimator is
+ˆθ = ˆPrQ( ˆZ | Z)−1EP[ ˆZ], (13)
+where the confusion matrix is estimated from the calibration dataset by
+[ˆPrQ( ˆZ | Z) ] a,b =
+∑
+j∈[m] 1{ˆzj = a, zj = b} ∑
+j∈[m] 1{zj = b} .
+When k = 2, this reduces to estimating ˆq1 and ˆq0 in the binary setting. See Appendix E.3 for more details.
+Monte Carlo simulation with review score categories. We demonstrate this extension through a Monte Carlo simulation
+using category names inspired by a conference paper review scale. Specifically, we consider k = 6 ordered categories,
+Strong Reject (1), Reject (2), Weak Reject (3), Weak Accept (4), Accept (5), and Strong Accept (6). These categories
+are used only as labels for the simulated outcomes. We generate n = 1000 synthetic items, each assigned a ground truth
+category according to the distribution in Table 3. The simulated judge scores are drawn from a predefined confusion matrix
+Pr( ˆZ | Z) parameterized to exhibit central tendency bias. This matrix is used only for data generation and is treated as
+unknown during calibration. A calibration set of m = 200 synthetic items with observed ground truth categories is used to
+estimate Pr( ˆZ | Z), and the estimator adjusted for misclassification in (13) is then applied to the simulated LLM-judged
+category distribution. Results are averaged over 10 Monte Carlo repetitions.
+Table 3. Estimated number of papers per recommendation score. Mean and standard error are evaluated over 10 Monte Carlo repetitions.
+Strong Reject Reject Weak Reject Weak Accept Accept Strong Accept
+Ground truth 50 150 300 250 200 50
+Naive LLM-based estimate 39.8 (1.9) 127.1 (2.3) 321.6 (3.4) 311.7 (2.4) 156.5 (2.1) 43.2 (1.1)
+Misclassification-adjusted estimate 53.7 (3.8) 149.9 (6.0) 279.9 (11.8) 264.5 (11.8) 195.0 (7.1) 57.0 (3.7)
+Table 3 shows that the LLM-based estimate overestimates the middle categories, especially Weak Reject and Weak Accept,
+and underestimates the tail categories, especially Strong Reject and Strong Accept. In contrast, the misclassification-adjusted
+estimate substantially reduces this central tendency bias and better recovers the ground-truth distribution across all categories.
+Practical considerations. Extending the correction beyond binary labels requires estimating a k × k confusion matrix.
+Thus, the number of calibration parameters grows with k, and stable estimation requires enough calibration examples for
+each category. When k is large or some categories are rare, one may need to impose additional structure on the confusion
+matrix, such as a banded structure for ordered labels, or merge rarely used categories before applying the correction.
+13
+How to Correctly Report LLM-as-a-Judge Evaluations
+C. Adaptive Strategy for Allocating Calibration Samples Across Labels
+We propose an adaptive strategy for allocating calibration sample sizes across the two true-label types (‘correct’ and
+‘incorrect’) using a small pilot calibration set. Leveraging pilot estimates of sensitivity ˜q1 and specificity ˜q0, Algorithm 1
+attains an optimal allocation under a fixed total calibration budget, leading to shorter confidence intervals.
+Algorithm 1 Adaptive strategy for allocating calibration sample sizes across true label types
+Input: Total calibration budget m, pilot sample size 2mpilot with 2mpilot ≤ m, and the estimate ˆp from the test dataset.
+Output: Allocated calibration sample sizes (m0, m1).
+1: Pilot calibration.
+2: Collect mpilot calibration examples with true label zj = 0, and mpilot examples with zj = 1.
+3: Compute ˜q0 and ˜q1:
+˜q0 =
+∑
+zj =0 1{ˆzj =0,zj =0}+1
+mpilot +2 , ˜q1 =
+∑
+zj =1 1{ˆzj =1,zj =1}+1
+mpilot +2 .
+4: Compute the estimated error ratio: ˆκ = 1−˜q0 1−˜q1 .
+5: Compute adaptive allocation.
+6: Using the approximation in Proposition 5.2, compute the provisional allocation:
+m⋆ 1 = round ( m 1+(1/ ˆp−1) √ ˆκ ) .
+7: Enforce pilot size: m1 = min
+{
+max{m⋆ 1, mpilot}, m − mpilot } , m0 = m − m1.
+D. Additional Parameter Regime Visualizations
+We provide additional visualizations of the parameter regimes where the bias-corrected LLM-as-a-judge estimator has lower
+variance than the human-only estimator, as characterized in Proposition 6.1. While Figure 4 focuses on the symmetric case
+q0 = q1, Figure 9 shows complementary slices for asymmetric settings where q0 ̸= q1.
+The top row fixes the specificity q0 at values in {0.7, 0.8, 0.9, 1.0} and varies the sensitivity q1 and the true accuracy θ. The
+bottom row fixes the sensitivity q1 at values in {0.7, 0.8, 0.9, 1.0} and varies the specificity q0 and θ. The shaded regions
+indicate parameter values where the bias-corrected LLM-as-a-judge estimator has lower variance than the human-only
+estimator. These plots show that the favorable region expands as either sensitivity or specificity improves.
+0.5 0.6 0.7 0.8 0.9 1.0
+Sensitivity (q1)
+when specificity is fixed (q0 = 0.7)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0True accuracy ( )
+0.5 0.6 0.7 0.8 0.9 1.0
+Sensitivity (q1)
+when specificity is fixed (q0 = 0.8)
+0.5 0.6 0.7 0.8 0.9 1.0
+Sensitivity (q1)
+when specificity is fixed (q0 = 0.9)
+0.5 0.6 0.7 0.8 0.9 1.0
+Sensitivity (q1)
+when specificity is fixed (q0 = 1.0)
+0.5 0.6 0.7 0.8 0.9 1.0
+Specificity (q0)
+when sensitivity is fixed (q1 = 0.7)
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0True accuracy ( )
+0.5 0.6 0.7 0.8 0.9 1.0
+Specificity (q0)
+when sensitivity is fixed (q1 = 0.8)
+0.5 0.6 0.7 0.8 0.9 1.0
+Specificity (q0)
+when sensitivity is fixed (q1 = 0.9)
+0.5 0.6 0.7 0.8 0.9 1.0
+Specificity (q0)
+when sensitivity is fixed (q1 = 1.0)
+Figure 9. Additional comparison of variances between the LLM-as-a-judge estimator under our correction method and the human-only
+estimator when q0 ̸= q1. The top row fixes specificity q0, while the bottom row fixes sensitivity q1. Shaded regions indicate regimes
+where our LLM-as-a-judge evaluation is preferable to human-only evaluation in terms of variance.
+14
+How to Correctly Report LLM-as-a-Judge Evaluations
+E. Proofs
+E.1. Deriving the Variance of Estimators
+Because p follows a binomial distribution, the variance of ˆp is
+Var(ˆp) = ˆp(1 − ˆp)/n.
+Similarly, we have Var(ˆq0) = ˆq0(1 − ˆq0)/m0 and Var(ˆq1) = ˆq1(1 − ˆq1)/m1.
+We now derive the asymptotic variance of ˆθ using the delta method (Dorfman, 1938; Ver Hoef, 2012) for ˆθ = ˆp+ˆq0 −1 ˆq0 +ˆq1 −1 . The first order derivatives with respect to ˆp, ˆq0, and ˆq1 are
+∂ ˆθ
+∂ ˆp = 1 ˆq0 + ˆq1 − 1 , ∂ ˆθ ∂ ˆq0 = 1 − ˆθ ˆq0 + ˆq1 − 1 , ∂ ˆθ ∂ ˆq1 = −ˆθ ˆq0 + ˆq1 − 1 .
+Assuming independence between the test dataset and the calibration dataset, the delta method gives
+Var(ˆθ) = ˆp(1 − ˆp)/n + (1 − ˆθ)2 · ˆq0(1 − ˆq0)/m0 + ˆθ2 · ˆq1(1 − ˆq1)/m1
+(ˆq0 + ˆq1 − 1)2 .
+E.2. Proofs of Propositions
+Proposition E.1. Suppose that m := 2m0 = 2m1 and that q := q0 = q1 with 0.5 < q ≤ 1. For sufficiently large
+m ≳ 2q/(2q − 1)2, the absolute bias of ˆθ in (1) is always smaller than that of ˆp in (2) for all θ ∈ [0, 1].
+Proof. First, note that the bias of ˆp in (2) is
+E[ˆp] − θ = (q0 + q1 − 1)θ + (1 − q0) − θ = (2θ − 1)(1 − q).
+Next, consider the bias of ˆθ in (1). By the second-order delta method, we have
+E[ˆθ] ≈ p + q0 − 1 q0 + q1 − 1 + 1 2 ( − 2(q1 − p) (q0 + q1 − 1)3 · q0(1 − q0) m0 + 2(p + q0 − 1) (q0 + q1 − 1)3 · q1(1 − q1) m1 )
+= θ − (q1 − p) (q0 + q1 − 1)3 · q0(1 − q0) m0 + (p + q0 − 1) (q0 + q1 − 1)3 · q1(1 − q1) m1 ,
+which implies
+E[ˆθ] − θ ≈ −(1 − θ)q0(1 − q0)/m0 + θq1(1 − q1)/m1
+(q0 + q1 − 1)2 = 1 m · 2q (2q − 1)2 · (2θ − 1)(1 − q).
+Hence, for sufficiently large m satisfying m ≳ 2q/(2q − 1)2, we conclude the following for all θ ∈ [0, 1]:
+⏐⏐E[ˆθ] − θ ⏐⏐ ≈ ⏐⏐⏐⏐ 1 m · 2q (2q − 1)2 ⏐⏐⏐⏐ · |(2θ − 1)(1 − q)| < |(2θ − 1)(1 − q)| = ⏐⏐E[ˆp] − θ ⏐⏐.
+Proposition E.2. Let M1 ∼ Binomial(m, θ) denote the number of ‘correct’ responses from human evaluation, and define
+the human-only estimator ˆϕ := M1/m. Let ˆθ be the bias-corrected estimator in (7), where m instances are used for
+calibration, and an infinite number of instances (n → ∞) are used for testing with LLM-as-a-judge. Fix δ ∈ (0, 1) and
+define ϵ :=
+√
+log(2/δ)
+2m . If ϵ < min{θ, 1 − θ}, then with probability at least 1 − δ,
+Var(ˆθ) ≤ Var( ˆϕ) whenever θ(1 − θ) ≥ 1 (q0 + q1 − 1)2
+( (1 − θ)2
+1 − θ − ϵ · q0(1 − q0) + θ2 θ − ϵ · q1(1 − q1) ) . (14)
+15
+How to Correctly Report LLM-as-a-Judge Evaluations
+Moreover, as m → ∞ the sufficient condition in (14) reduces to the necessary and sufficient condition given by
+θ ∈
+[
+1 + ∆
+2 −
+√
+(1 + ∆)2
+4 − q0(1 − q0) (q0 + q1 − 1)2 , 1 + ∆ 2 +
+√
+(1 + ∆)2
+4 − q0(1 − q0) (q0 + q1 − 1)2
+]
+, (15)
+where we define ∆ := q0 (1−q0 )−q1 (1−q1 ) (q0 +q1 −1)2 . Furthermore, if q := q0 = q1 ∈ ( 1 2 + 1 2 √ 2 , 1 ) , this reduces to
+θ ∈
+[
+1
+2 −
+√
+1
+2 − 1 4(2q − 1)2 , 1 2 +
+√
+1
+2 − 1 4(2q − 1)2
+]
+. (16)
+Proof. Since M1 ∼ Binomial(m, θ), we have
+Var( ˆϕ) = θ(1 − θ) m .
+From (10), as n → ∞, the first term in the numerator vanishes, and hence
+Var(ˆθ) = (1 − θ)2 · q0 (1−q0 ) m−M1 + θ2 · q1 (1−q1 ) M1
+(q0 + q1 − 1)2 . (17)
+Since ˆϕ = M1/m, Hoeffding’s inequality implies that for any δ ∈ (0, 1),
+Pr
+(
+| ˆϕ − θ| ≥ ϵ
+)
+≤ δ, ϵ :=
+√
+log(2/δ)
+2m .
+Assume that ϵ > 0 is sufficiently small such that ϵ < min{θ, 1 − θ}. Then, with probability at least 1 − δ, we have
+| ˆϕ − θ| ≤ ϵ. This implies M1 ≥ m(θ − ϵ) and m − M1 ≥ m(1 − θ − ϵ), and therefore
+1
+M1
+≤ 1 m(θ − ϵ) , 1 m − M1 ≤ 1 m(1 − θ − ϵ) .
+Substituting these bounds into (17) gives
+Var(ˆθ) ≤ (1 − θ)2 · q0 (1−q0 ) m(1−θ−ϵ) + θ2 · q1 (1−q1 ) m(θ−ϵ)
+(q0 + q1 − 1)2 = 1 m · 1 (q0 + q1 − 1)2
+( (1 − θ)2
+1 − θ − ϵ · q0(1 − q0) + θ2 θ − ϵ · q1(1 − q1) ) .
+Therefore, with probability at least 1 − δ, the inequality Var(ˆθ) ≤ Var( ˆϕ) holds whenever
+θ(1 − θ) ≥ 1 (q0 + q1 − 1)2
+( (1 − θ)2
+1 − θ − ϵ · q0(1 − q0) + θ2 θ − ϵ · q1(1 − q1) ) ,
+which proves (14).
+Furthermore, as m → ∞, we have ϵ =
+√
+log(2/δ)/(2m) → 0, and the condition converges to
+θ(1 − θ) ≥ q0(1 − q0) − θ
+(
+q0(1 − q0) − q1(1 − q1)
+)
+(q0 + q1 − 1)2 ,
+which is necessary and sufficient for Var(ˆθ) ≤ Var( ˆϕ).
+Define ∆ := q0 (1−q0 )−q1 (1−q1 ) (q0 +q1 −1)2 . Then the inequality becomes
+θ2 − θ(1 + ∆) + q0(1 − q0) (q0 + q1 − 1)2 ≤ 0,
+which gives (15). Finally, when q := q0 = q1 ∈
+( 1
+2 + 1 2 √ 2 , 1 ) , this further reduces to (16).
+16
+How to Correctly Report LLM-as-a-Judge Evaluations
+E.3. Equivalence between the Misclassification-Adjusted Estimator and Our Estimator
+We show that the misclassification-adjusted estimator
+(
+PrQ( ˆZ | Z)
+)−1
+EP[ ˆZ] in Section 8 is equivalent to our estimator ˆθ
+in (5). From the definition, we have
+(
+PrQ( ˆZ | Z) )−1 EP[ ˆZ] = (PrQ( ˆZ = 1 | Z = 1) PrQ( ˆZ = 1 | Z = 0) PrQ( ˆZ = 0 | Z = 1) PrQ( ˆZ = 0 | Z = 0) )−1 (PrP( ˆZ = 1) PrP( ˆZ = 0) )
+=
+( ˆq1 1 − ˆq0
+1 − ˆq1 ˆq0
+)−1 ( ˆp
+1 − ˆp
+)
+= 1 ˆq0 + ˆq1 − 1 ( ˆq0 −(1 − ˆq0) −(1 − ˆq1) ˆq1 ) ( ˆp 1 − ˆp ) ,
+provided that ˆq0 + ˆq1 ̸= 1. This gives
+(
+PrQ( ˆZ | Z) )−1 EP[ ˆZ] = 1 ˆq0 + ˆq1 − 1 (ˆp + ˆq0 − 1 ˆq1 − ˆp ) .
+In particular, the first component corresponds to the estimator of θ = PrP(Z = 1):
+ˆθ = ˆp + ˆq0 − 1 ˆq0 + ˆq1 − 1 ,
+which exactly matches ˆθ in (5).
+F. Code
+All code used for this paper, including a plug-in Python implementation of the introduced method for LLM-as-a-judge
+evaluation, is available at https://github.com/UW-Madison-Lee-Lab/LLM-judge-reporting. To make
+this appendix self-contained, we provide below the key functions that compute the bias-corrected estimator and its confidence
+interval, corresponding to the method described in Section 4.
+from math import sqrt
+from scipy.stats import norm
+def clip(x, low=0.0, high=1.0):
+return max(low, min(high, x))
+def point_estimator(p, q0, q1):
+"""Compute the adjusted point estimate."""
+th = (p+q0-1)/(q0+q1-1)
+return clip(th)
+def confidence_interval(p, q0, q1, n, m0, m1, alpha=0.05):
+"""Compute the adjusted (1 - alpha) confidence interval."""
+z = norm.ppf(1-alpha/2)
+p, q0, q1 = (n*p+z**2/2)/(n+z**2), (m0*q0+1)/(m0+2), (m1*q1+1)/(m1+2)
+n, m0, m1 = n+z**2, m0+2, m1+2
+th = (p+q0-1)/(q0+q1-1)
+dth = 2*z**2*(-(1-th)*q0*(1-q0)/m0+th*q1*(1-q1)/m1)
+se = sqrt(p*(1-p)/n+(1-th)**2*q0*(1-q0)/m0+th**2*q1*(1-q1)/m1)/(q0+q1-1)
+return clip(th+dth-z*se), clip(th+dth+z*se)
+Figure 10. Python code implementation of the adjustment method described in Section 4 that computes the bias-corrected estimate and the
+(1 − α) confidence interval for the true accuracy θ. The inputs p, q0, and q1 are empirical estimates from the test and calibration datasets.
+17
+How to Correctly Report LLM-as-a-Judge Evaluations
+G. Experimental Setup for Positioning Current LLM Judges
+We provide details on how we estimate the location of current LLM judges in Figure 6. We use the Chatbot Arena pairwise
+comparison data described in Section 7.2. To estimate each judge’s sensitivity and specificity, we treat human preference
+labels as ground truth and compare them with the corresponding LLM-judged preference labels.
+For this analysis, we focus on pairwise comparisons involving Alpaca-13B. Each comparison consists of one response
+generated by Alpaca-13B and one response generated by an opposing model. We define the positive class as the event
+that the human preference label favors the Alpaca-13B response. Let Z denote the human preference label and let ˆZ
+denote the LLM-judged preference label. For each LLM judge, we estimate
+ˆq1 :=
+∑
+j∈[m] 1{ˆzj = 1, zj = 1} ∑
+j∈[m] 1{zj = 1} , ˆq0 :=
+∑
+j∈[m] 1{ˆzj = 0, zj = 0} ∑
+j∈[m] 1{zj = 0} .
+Thus, ˆq1 measures how often the judge agrees with humans when humans prefer Alpaca-13B, while ˆq0 measures how
+often the judge agrees with humans when humans prefer the opposing model.
+We evaluate Claude-Opus-4.6, Claude-Sonnet-4.6, Claude-Haiku-4.5, GPT-4.1, GPT-4.1-mini,
+GPT-4.1-nano, and Gemini-3-Flash, and plot their estimated (ˆq0, ˆq1) values in Figure 6. The grayscale back-
+ground is computed from the condition in Proposition 6.1. For each pair (q0, q1), we identify the set of θ values for which
+the calibrated LLM-as-a-judge estimator has lower variance than the human-only estimator. Darker regions correspond to a
+wider range of such θ values.
+H. Experimental Setup for Distribution-Shift Analysis
+We describe the experimental setup used to produce the distribution-shift results in Figure 8. The setup matches the Monte
+Carlo simulation in Section 7, except that we vary the true accuracy of the calibration dataset.
+We fix the LLM-judge behavior to (q0, q1) = (0.7, 0.9) and the test-set accuracy to θP = 0.5, while varying the calibration-
+set accuracy over θQ ∈ [0.25, 0.75]. For each setting (θP, θQ), we generate a test dataset of size 1000 with PrP(Z = 1) = θP
+and a calibration dataset of size 200 with PrQ(Z = 1) = θQ. We average results over 10,000 Monte Carlo replications.
+I. Additional Results on AlpacaEval Benchmark
+0.5 0.6 0.7 0.8 0.9 1.0
+Specificity (q0)
+0.5
+0.6
+0.7
+0.8
+0.9
+1.0Sensitivity (q1)
+Claude Sonnet 4.6
+Claude Haiku 4.5
+GPT-4.1 mini
+GPT-4.1 nano
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Interval length of  where Var( )  Var( )
+Figure 11. Estimated sensitivity q1 and specificity q0 of four
+LLM judges on AlpacaEval when estimating the win rate of
+GPT-4. Each point corresponds to one judge. The grayscale
+background indicates the range of θ values for which the
+variance condition in Proposition 6.1 holds, with darker shades
+indicating a wider favorable range.
+We provide additional results on the AlpacaEval benchmark (Li
+et al., 2023), focusing on win rate estimation for GPT-4. This
+experiment complements the Chatbot Arena analysis in Figure 6
+by showing that the condition in Proposition 6.1 depends not
+only on the LLM judge but also on the evaluation task.
+As in Appendix G, we treat human preference la-
+bels as ground truth and estimate each judge’s sensi-
+tivity q1 and specificity q0 by comparing LLM-judged
+preference labels with human preference labels. We
+evaluate Claude-Sonnet-4.6, Claude-Haiku-4.5,
+GPT-4.1-mini, and GPT-4.1-nano as LLM judges.
+Results. Figure 11 maps the estimated sensitivity and speci-
+ficity of each judge onto the (q0, q1) space. Unlike the Chat-
+bot Arena setting in Figure 6, GPT-4.1-mini falls inside
+the favorable region. This shows that the variance advantage
+of calibrated LLM-as-a-judge evaluation is not fundamentally
+unattainable in practice. Rather, whether the condition holds
+depends on both the quality of the judge and the difficulty of
+the evaluation task.
+18
+How to Correctly Report LLM-as-a-Judge Evaluations
+J. Additional Results on Monte Carlo Simulation
+To complement the main simulation results in Figure 5, we report additional Monte Carlo experiments across
+multiple configurations with test set size n = 1000, calibration sizes m ∈ {200, 500}, and (q0, q1) ∈
+{(0.9, 0.9), (0.7, 0.7), (0.9, 0.7), (0.7, 0.9)}. All other aspects of the simulation design follow the main-text setup.
+Across all (n, m, q0, q1) configurations, the main simulation findings remain consistent: bias correction improves estimation
+accuracy, empirical coverage matches the nominal level, and optimized calibration allocation produces shorter confidence
+intervals. Each figure corresponds to a specific (n, m, q0, q1) setting and contains three subplots.
+J.1. Results for n = 1000 and m = 200
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.1
+0.2
+0.3
+0.4Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 12. Monte Carlo results for (n, m, q0, q1) = (1000, 200, 0.7, 0.7).
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 13. Monte Carlo results for (n, m, q0, q1) = (1000, 200, 0.7, 0.9).
+19
+How to Correctly Report LLM-as-a-Judge Evaluations
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 14. Monte Carlo results for (n, m, q0, q1) = (1000, 200, 0.9, 0.7).
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 15. Monte Carlo results for (n, m, q0, q1) = (1000, 200, 0.9, 0.9).
+J.2. Results for n = 1000 and m = 500
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.1
+0.2
+0.3
+0.4Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 16. Monte Carlo results for (n, m, q0, q1) = (1000, 500, 0.7, 0.7).
+20
+How to Correctly Report LLM-as-a-Judge Evaluations
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 17. Monte Carlo results for (n, m, q0, q1) = (1000, 500, 0.7, 0.9).
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 18. Monte Carlo results for (n, m, q0, q1) = (1000, 500, 0.9, 0.7).
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Estimate
+p
+p±z SE
+Ours ( )
+Our CI
+(a) Estimates
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0Coverage probability
+p±z SE
+Our CI
+95% (b) Coverage probability
+0.00 0.25 0.50 0.75 1.00
+True accuracy ( )
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150Confidence interval length
+m0 = m1
+m0 (1/p 1) m1
+ (c) Confidence interval length
+Figure 19. Monte Carlo results for (n, m, q0, q1) = (1000, 500, 0.9, 0.9).
+21
+How to Correctly Report LLM-as-a-Judge Evaluations
+K. Additional Results on Chatbot Arena Benchmark
+We extend the Chatbot Arena experiment in Section 7.2 to three additional LLM judges: GPT-4.1, Gemini-3-Flash,
+and Claude-Haiku-4.5. All other experimental settings are identical to those in Section 7.2. For each judge, we obtain
+LLM-judged labels on the same response pairs and compute the naive estimator ˆp in (2) and our estimator ˆθ in (5).
+Bias in win-rate estimation. Figure 20 shows the average bias in win-rate estimation for each model on the Chatbot
+Arena benchmark. Across all three additional judges, the naive estimator ˆp exhibits bias across the six models, whereas our
+estimator ˆθ reduces bias toward zero. These results are consistent with the GPT-4.1-mini results in Figure 7, showing
+that the proposed method reduces bias across different judge models.
+Alpaca-13BClaude-v1
+FastChat-T5-3B
+GPT-4
+LLaMA-13B
+0.10
+0.05
+0.00
+0.05
+Bias
+p
+Ours ( )
+(a) GPT-4.1
+Alpaca-13BClaude-v1
+FastChat-T5-3B
+GPT-4
+LLaMA-13B
+0.1
+0.0
+0.1
+Bias
+p
+Ours ( )
+ (b) Gemini-3-Flash
+Alpaca-13BClaude-v1
+FastChat-T5-3B
+GPT-4
+LLaMA-13B
+0.10
+0.05
+0.00
+0.05
+Bias
+p
+Ours ( )
+ (c) Claude-Haiku-4.5
+Figure 20. Average bias of win-rate estimates for five models on Chatbot Arena, averaged over 100 random test (90%) / calibration (10%)
+splits. We compare the naive LLM-based estimator ˆp in (2) with our estimator ˆθ in (5), using three additional LLM judges.
+Ranking recovery. We further evaluate whether the bias in win rate estimation affects model ranking. We first compute
+the ground-truth ranking from the human preference labels. The resulting ranking is GPT-4 (0.850), Claude-v1 (0.786),
+Vicuna-13B (0.621), Alpaca-13B (0.358), FastChat-T5-3B (0.300), and LLaMA-13B (0.209). For each random
+split, we rank the six target models by either the naive estimator ˆp or our estimator ˆθ, and evaluate whether the estimated
+ranking matches this ground truth ranking. We report Kendall’s τ and the percentage of cases where the full ranking is
+exactly recovered. Unless stated otherwise, we use the same 90% test and 10% calibration split as in Section 7.2. For
+GPT-4.1, we additionally report results with a larger calibration set, using a 60% test and 40% calibration split.
+Table 4. Ranking recovery on Chatbot Arena over 100 random test and calibration splits. Exact ranking recovery denotes the percentage
+of splits in which the estimated ranking exactly matches the ground-truth ranking computed from human preference labels.
+Judge Estimator Kendall’s τ Exact ranking recovery
+Gemini-3-Flash Naive estimator ˆp 0.867 0%
+Gemini-3-Flash Our estimator ˆθ 0.891 37%
+Claude-Haiku-4.5 Naive estimator ˆp 0.876 7%
+Claude-Haiku-4.5 Our estimator ˆθ 0.900 40%
+GPT-4.1 Naive estimator ˆp 0.981 86%
+GPT-4.1 Our estimator ˆθ 0.915 46%
+GPT-4.1 with 40% calibration Naive estimator ˆp 0.948 61%
+GPT-4.1 with 40% calibration Our estimator ˆθ 0.967 75%
+Table 4 shows that raw LLM judgments can change model rankings. For Gemini-3-Flash, the naive estimator never
+recovers the full ground truth ranking over 100 random splits, whereas our estimator recovers it in 37% of the splits. A
+similar trend appears for Claude-Haiku-4.5, where exact ranking recovery improves from 7% to 40%. For GPT-4.1,
+the naive ranking is already largely correct, and estimating the correction from a limited calibration set introduces additional
+variance. When the calibration fraction is increased to 40%, however, our estimator improves both Kendall’s τ and exact
+ranking recovery over the naive estimator. These results show that uncorrected LLM judgments can affect not only the
+absolute win rate estimates but also the resulting model ranking.
+22

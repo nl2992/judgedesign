@@ -1,0 +1,3209 @@
+Allocating Human Oversight in AI-Enabled Analytics
+Zikun Ye
+Michael G. Foster School of Business, University of Washington, zikunye@uw.edu
+Jiameng Lyu*
+Department of Management Science, School of Management, Fudan University, Shanghai, China, jiamenglyu@fudan.edu.cn
+Rui Tao
+Guanghua School of Management, Peking University, taorui@stu.pku.edu.cn
+Artificial intelligence provides low-cost predictions for many analytics tasks, but their reli-
+ability and the value of another human label vary across tasks. We study how to allocate a
+shared human-validation budget when task-level uncertainty is unknown and each acquired
+label informs both estimation and subsequent allocation. For known difficulty levels, the
+benchmark follows a cost-adjusted Neyman rule that accounts for task importance and label
+cost. Within our Tuned Rectification-Difficulty framework, we develop an upper-confidence-
+bound policy that jointly learns the correction coefficients of tuned prediction-powered
+inference and the resulting difficulties from paired human labels and predictions, and estab-
+lish an allocation-regret guarantee for the confidence-radius policy. In synthetic experiments
+and a real digital-twin survey with 68 tasks and over 2,000 respondents, our method closes
+most of the gap to the oracle on the allocation objective. It matches the estimation error
+of uniform allocation with up to 22.7% and 4.5% fewer human labels, respectively. The
+same allocation structure extends beyond scalar means to vector-valued decision models,
+including regression and choice/conjoint estimation, by replacing the scalar residual vari-
+ance with a scalarized sandwich covariance. The value of AI depends not only on model
+accuracy but also on the operational policy that targets human oversight where it matters
+most.
+Key words : Human-in-the-Loop AI Operations; Operations–Marketing Interface;
+Adaptive Human Validation
+1. Introduction
+Generative AI is becoming a low-cost prediction layer in customer-facing decision processes. Firms
+use large language models (LLMs) to summarize reviews and chat logs, score open-ended feedback,
+* Corresponding Author: Jiameng Lyu
+1
+arXiv:2604.12497v3  [cs.LG]  10 Nov 2026
+Preprint
+2
+simulate customer reactions to product concepts, support service-quality monitoring, and assist
+demand sensing, all at very low cost (Peng et al. 2025, Ziems et al. 2024, Dominguez-Olmedo
+et al. 2024). These AI signals increasingly feed operational decisions: what to stock, which issues
+to escalate, how to staff service teams, which concepts or promotions to test, and where to deploy
+marketing resources.
+AI reliability, however, varies across products, customer segments, and task types (LLM pre-
+dictions exhibit systematic biases and task-dependent accuracy; Motoki et al. 2024, Brucks and
+Toubia 2025, Toubia et al. 2025), and this heterogeneity is rarely known before deployment. Human
+input therefore remains the ground truth: firms must still collect survey responses, label open-
+ended feedback, audit AI-coded interactions, verify service-quality judgments, or run follow-up
+measurements. We use human validation broadly for these costly human-provided ground-truth
+signals used to anchor and correct AI outputs. The productive response is not to replace humans
+with AI but to combine cheap AI predictions with human labels, reducing how many labels are
+needed while correcting AI errors; several frameworks formalize this, including prediction-powered
+inference (PPI; Angelopoulos et al. 2023a,b), fine-tuning-then-rectification (Ye et al. 2025b), and
+mixed human–LLM designs (Broska et al. 2025, Yin and Xin 2025). Crucially, human ground truth
+is itself noisy, varying across labelers and even across repeated judgments by the same labeler, so
+a firm must collect and average several labels per task. The variation that remains after the cheap
+AI signal is used optimally as a control variate is exactly what governs how many human labels
+each task needs, and it exists in every human-in-the-loop application, not only in surveys.
+This creates an allocation problem: AI can generate many low-cost signals, but firms must decide
+where scarce human-validation capacity should be spent across a portfolio of tasks. LLM predic-
+tion quality varies dramatically across tasks, and this heterogeneity persists even after prompt
+engineering or fine-tuning (Dominguez-Olmedo et al. 2024, Ye et al. 2025b, Krsteski et al. 2025).
+Prediction quality affects how many human labels each task requires (Neyman 1934). When dif-
+ficulty is heterogeneous, directing more of the budget to the harder tasks substantially reduces
+aggregate error relative to uniform allocation; when it is homogeneous, there is little to gain from
+adapting to difficulty. Uniform validation is thus simple but can be wasteful, while a separate pilot
+study is costly and brittle, since reliability estimates may not transfer across populations, prompts,
+models, or task portfolios. Many validation workflows are naturally sequential or batched, however
+(audits, labels, survey waves, and follow-up measurements arrive over time), so a firm can learn
+where human oversight matters most while it spends the validation budget, from the uncertainty
+that remains in each task after AI correction.
+This paper studies the following question: how should a firm adaptively allocate a finite human-
+validation or labeling budget across many AI-assisted analytics tasks when task-level AI reliability
+is heterogeneous and unknown before deployment?
+Preprint
+3
+AI Prediction
+Layer
+Q Analyt-
+ics Tasks
+(unknown Aq )
+Adaptive
+Allocation
+Calibrated
+Estimates
+cheap signals paired data
+Human Validation
+(budget B, costly)
+residuals reveal Aq
+scalable, low cost operational decisions
+Figure 1 Adaptive human-validation allocation pipeline. The AI layer generates cheap predictions for Q analytics
+tasks, but task-level rectification difficulty Aq is heterogeneous and unknown. Our policy allocates
+scarce human validation online: each human label both sharpens the estimate and reveals the task’s
+difficulty (dashed feedback), directing effort where an additional label reduces error the most per unit
+cost.
+LLM-augmented surveys and digital-twin studies provide a concrete empirical testbed for this
+broader problem, because they generate paired human–AI observations across many analytics tasks
+(Brand et al. 2023, Argyle et al. 2023, Wang et al. 2024). We use survey questions as the running
+example, but the allocation unit is general (Table 1). Figure 1 illustrates the allocation pipeline.
+We develop the online Tuned Rectification-Difficulty (TRD) framework for this allocation prob-
+lem within tuned prediction-powered inference (PPI++). The key object is each unit’s rectification
+difficulty Aq (Ye and Yoganarasimhan 2026), the variance of the PPI++ tuned residual Yq −λ∗ q Y LLM q
+(Angelopoulos et al. 2023b), i.e., the human-response variation left unexplained once the LLM
+prediction is optimally used as a control variate. The difficulty Aq is small when human responses
+vary little or when the LLM tracks them closely, and large otherwise. If the difficulties {Aq } were
+known, the optimal allocation would follow the classical Neyman square-root rule (Neyman 1934),
+directing human labels in proportion to
+√
+wq Aq /cq , where wq is the importance weight and cq the
+per-label cost. This heterogeneity is real and large in practice: on the real survey data we study,
+rectification difficulty ranges from 0.024 to 0.239 across the 68 questions (coefficient of variation
+0.63). The coefficient λ∗ q , constrained to [0, 1], spans 0 to 0.72.
+The difficulties are unknown before data collection and must be learned from the same responses
+used for estimation. Within this framework, we propose an upper confidence bound (UCB) policy,
+TRD-UCB, that learns the correction coefficients and rectification difficulties online while spend-
+ing the budget. At each step, it selects the unit with the highest uncertainty-adjusted marginal
+estimation value per unit cost. Each human label plays a dual role: it sharpens the population esti-
+mate for that unit and, through the paired human–LLM residual, reveals that unit’s difficulty. The
+policy needs no prior knowledge of LLM accuracy, is computationally lightweight, and is a drop-in
+alternative to uniform sampling. Under the stated regularity assumptions, the confidence-radius
+Preprint
+4
+version of TRD-UCB (Algorithm 1) achieves O(ln B/B 2) allocation regret relative to the Neyman
+oracle, with standard PPI (λ=1) and human-only sampling (λ=0) as nested cases, so the efficiency
+loss from not knowing the coefficients and difficulties vanishes rapidly as the budget grows.
+We compare TRD-UCB with human-only baselines using uniform allocation (the traditional
+practice) or adaptive TS-Neyman allocation (Morikawa et al. 2026), as well as PPI++ baselines
+using uniform allocation or a paid-pilot adaptation of stratified PPI (Fisch et al. 2024). Within the
+TRD framework, we also compare TRD-TS and TRD-ε-Greedy, which use the same rectification
+difficulty and PPI++ estimator but allocate labels through Thompson sampling (TS) and ε-greedy
+selection, respectively. In a synthetic design with heterogeneous AI quality and 2,000 labels, TRD-
+UCB’s allocation objective is 3.4% above the Oracle’s, against 36.4% for uniform allocation, and its
+realized error is about one quarter below that of uniform allocation with the same AI-augmented
+estimate and about half that of the traditional human-only practice. Our empirical application
+uses the 68-question Wave 4 retest battery of the Twin-2K-500 digital-twin survey (Toubia et al.
+2025). There, TRD-UCB attains the lowest allocation objective among the implementable policies
+at every evaluated budget and matches the realized error of uniform allocation and the traditional
+human-only practice with up to 4.5% and 6.9% fewer human labels, respectively. In constructed
+scenarios where differences in importance, cost, and difficulty make the optimal allocation more
+uneven, its realized error is lower than that of uniform allocation by up to 18% when one of them
+varies and by up to 40% when they vary together.
+Our contributions. Using AI predictions as a surrogate for costly human labels is now a widely
+adopted framework (Angelopoulos et al. 2023a,b, Zrnic and Cand`es 2024, Mozer 2026, Ji et al. 2025,
+Vafa et al. 2025). The variance that remains after this correction sets the estimator’s precision, and
+through Neyman’s rule (Neyman 1934) it also guides how scarce human labels are allocated (Fisch
+et al. 2024, Angelopoulos et al. 2025, Ye and Yoganarasimhan 2026). Building on this residual
+variance, the rectification difficulty Aq , we develop the online TRD framework for allocating human
+validation. This paper makes three contributions to the operations–marketing interface.
+First, we formulate the allocation of a limited human-validation budget across tasks in AI-
+enabled analytics, linking estimation and allocation through the TRD framework. Each acquired
+label corrects its task’s AI-based estimate and updates the information used to allocate subsequent
+labels. The tuned residual variance serves as task-level rectification difficulty, determining the value
+of additional validation together with task importance, label cost, and the current sample count.
+The allocation unit can be a survey question, product concept, customer segment, service-audit
+category, demand-sensing stream, or question module; importance weights wq reflect the economic
+value of accuracy for each unit (e.g., margin exposure, churn risk, or launch investment), and label
+Preprint
+5
+costs cq can differ across units. The same allocation objective extends to regression and choice
+models once the PPI++ covariance is scalarized (Appendix EC.1).
+Second, we develop the TRD-UCB policy within this framework to jointly learn the PPI++
+correction coefficients and rectification difficulties from the same acquired labels, allocating each
+new label to the task with the highest upper confidence bound on its marginal estimation value per
+unit cost. Because each difficulty is a variance minimized over a coefficient estimated from those
+labels, we bound its estimation error uniformly over the coefficient and prove that the confidence-
+radius version of the policy has O(ln B/B 2) allocation regret relative to the Neyman oracle.
+Third, we conduct extensive experiments to evaluate the performance of our proposed method.
+In synthetic experiments and on a real digital-twin survey, TRD-UCB closes most of the gap
+between uniform allocation and the Oracle allocation and matches the estimation error of uniform
+allocation with up to 22.7% and 4.5% fewer human labels, respectively. The gains are largest when
+rectification difficulties, importance weights, and label costs make the optimal allocation uneven.
+1.1. Related Literature
+AI-enabled analytics and human validation. A growing literature studies how LLMs generate,
+code, or simulate analytics signals (survey responses, open-ended feedback, reviews, and choice
+predictions) (Argyle et al. 2023, Brand et al. 2023, Ye et al. 2025a, Wang et al. 2024, Li et al.
+2024, Peng et al. 2025, Toubia et al. 2025, Ziems et al. 2024, Motoki et al. 2024, Brucks and
+Toubia 2025). LLM-augmented surveys are one prominent instance, but the common statistical
+structure is broader: an AI system provides a low-cost surrogate outcome while human labels
+provide costly ground truth. Several frameworks have been proposed to combine human labels
+with LLM predictions, including prediction-powered inference (PPI; Angelopoulos et al. 2023a,b,
+Mozer 2026, Ji et al. 2025, Vafa et al. 2025), fine-tuning-then-rectification (Ye et al. 2025b), and
+mixed human–LLM designs (Broska et al. 2025, Yin and Xin 2025, Huang et al. 2025). These
+studies focus on how to combine human and LLM data for a given question. The allocation of
+human labels across questions is a complementary decision. Classical Neyman allocation (Neyman
+1934) assigns samples to strata in proportion to stratum size times the square root of the variance-
+to-cost ratio, and a rich literature on adaptive survey design shares the philosophy of directing
+scarce respondent effort where it is most informative (e.g., Toubia et al. 2003, Raghunathan and
+Grizzle 1995). In LLM-augmented surveys, Neyman allocation requires the variance of the PPI++
+tuned residual for each question, which is unknown before data collection. Ye and Yoganarasimhan
+(2026) predict these variances for a new survey from historical surveys by meta-learning. Our
+work learns these tuned residual variances online, with a regret guarantee at the stated theoretical
+scope. Complementary to our estimation-stage allocation, Gui and Kim (2025) use LLM-generated
+Preprint
+6
+covariates to improve design-stage stratification, reducing treatment-effect variance; our framework
+instead allocates human validation across units once they are defined.
+Fisch et al. (2024) choose sampling rates from autorater confidence scores, with asymptotic infer-
+ence guarantees, and Angelopoulos et al. (2025) derive cost-optimal policies that divide a labeling
+budget between a cheap AI rater and an expensive human rater when estimating a single mean.
+We allocate human labels across many weighted tasks with different costs and learn correction
+coefficients and rectification difficulties while allocating, with an allocation-regret guarantee for the
+scalar-mean confidence-radius policy.
+Online learning and bandit algorithms. Our problem of sequentially allocating a budget
+across estimation targets under uncertainty connects to the multi-armed bandit literature (Auer
+et al. 2002, Lattimore and Szepesv´ari 2020) and its resource-constrained variants (bandits with
+knapsacks; Badanidiyuru et al. 2018, Agrawal and Devanur 2016). However, these formulations tar-
+get cumulative reward maximization, whereas our objective is to minimize the terminal aggregate
+estimation error across a portfolio of estimands. We adopt a terminal-MSE-gap regret definition
+similar to that of Carpentier et al. (2015), who model stratified sampling as a bandit problem,
+and Aznag et al. (2023), who study active allocation for multi-group mean estimation. This multi-
+group mean estimation problem is the closest methodological precedent: in the special case of equal
+weights, equal costs, a fixed λ=1, and directly observed group outcomes, our objective reduces to
+the same Neyman-allocation structure. Morikawa et al. (2026) propose TS-Neyman, which allocates
+samples across strata adaptively by posterior draws of the within-stratum variances. Like the meth-
+ods above, it learns a raw variance; we include it as a human-only benchmark and adapt its posterior
+sampling to the rectification difficulty as an online variant. Our setting differs in the object being
+learned and in the operational context. Each costly observation is a paired human–LLM response;
+the allocation-relevant variance is the optimized PPI++ residual variance rather than a raw group
+variance; the tuning parameter λ∗ q and the rectification difficulty Aq are learned jointly online; and
+the allocation must accommodate question importance and heterogeneous human-labeling costs.
+Our methodological contribution is a confidence construction and allocation-regret analysis that
+account for learning the coefficients and the difficulties they determine from the same acquired
+pairs; the regret guarantee applies to scalar means and the confidence-radius policy. In a related
+vein, Li et al. (2026) study sequential hypothesis testing with heterogeneous LLMs, and Simchi-
+Levi and Wang (2025) study the trade-off between regret minimization and statistical inference in
+bandit problems.
+Human-in-the-loop AI operations. More broadly, our problem connects to the growing
+literature on human-in-the-loop AI operations: how firms should direct scarce human oversight
+across AI-generated outputs when AI reliability is heterogeneous and uncertain. F¨ugener et al.
+Preprint
+7
+(2026) study when AI should automate tasks versus augment human judgment, showing that the
+optimal division depends on the type of complementarity between human and AI capabilities.
+DiSorbo et al. (2025) study how to direct human attention to AI predictions most likely to be
+unreliable, using warnings and endorsements to improve human-AI collaboration. Poulidis et al.
+(2025) compare action recommendations with attention-directing signals as alternative ways for
+AI to assist human decisions. Related work includes fairness in human-AI collaboration (Ge et al.
+2023). This literature largely asks whether and how a human should engage with a given AI
+output; we study the complementary upstream allocation decision: given many tasks and a fixed
+human-validation budget, where should scarce oversight be spent when task-level AI reliability is
+unknown? Our work contributes to this literature by providing an online algorithm, TRD-UCB,
+that learns where human oversight is most needed and allocates effort accordingly, with a regret
+guarantee for the confidence-radius policy of Section 3.
+Organization of the paper. The remainder of this paper is organized as follows. Section 2 for-
+malizes the problem under PPI++. Section 3 presents TRD-UCB, our UCB-based online learning
+policy, and its regret guarantee. Sections 4 and 5 evaluate the approach on synthetic data and on
+a real digital-twin survey, respectively. Section 6 concludes. The E-Companion provides theoretical
+proofs, extensions to general M -estimation, implementation details, additional comparisons, and
+robustness checks.
+2. Problem Formulation
+In the following, we formalize a general AI-augmented human-validation allocation problem and
+use LLM-augmented surveys as the running example. We first introduce the setting in Section 2.1.
+We then review prediction-powered inference (PPI) and its tuned PPI++ form, highlighting the
+variance of the tuned LLM rectification residual, called rectification difficulty, that governs estima-
+tion variance in Section 2.2. Last, we frame our problem as an online learning problem, in which
+the correction coefficients and rectification difficulties are unknown and are learned sequentially,
+and define regret relative to the oracle in Section 2.3.
+2.1. AI-Augmented Human-Validation Setting
+Consider a set of allocation units T = {1, . . . , Q}. A unit may be a survey question, product con-
+cept, customer segment, service-audit category, content-evaluation task, demand-sensing stream,
+or question module. For each unit q ∈ T and instance i, let Xq,i ∈ X denote the observable context
+(e.g., a customer profile, review text, chat transcript, product concept, creative, or survey prompt),
+and let Yq,i ∈ Y denote the costly human-provided ground truth (e.g., a response, label, audit
+score, verification judgment, or choice). The label Yq,i is itself a noisy draw, varying across and
+within labelers, so multiple labels are averaged per unit, and its variance net of the AI signal is the
+Preprint
+8
+rectification difficulty defined below. Within each unit, observations are i.i.d. from a unit-specific
+population distribution:
+(Xq,i, Yq,i)
+i.i.d.
+∼ Pq .
+We write P X q for the marginal covariate distribution of Xq and Pq (· | X) for the conditional response
+distribution, so that Pq = P X q ⊗ Pq (· | X).
+The marginal distribution P X q is the target respondent population for unit q (the full survey
+population, a panel, or a prespecified customer segment). We require that both the labeled human–
+LLM pairs and the LLM-only predictions are generated from covariates drawn from the same
+target marginal distribution P X q ; the LLM-only pool may be far larger than the labeled sample and
+need not contain the same individuals. This can be enforced operationally by drawing respondent
+profiles from the same sampling frame, panel, or prespecified customer segment before collecting
+human responses or querying the LLM. It is satisfied automatically in our digital-twin data, where
+the LLM is queried with each human respondent’s own profile. If instead the LLM-only covariates
+were drawn from a different population, the PPI++ correction could be biased unless reweighting
+or other covariate-shift corrections are introduced (Angelopoulos et al. 2023a); such distribution-
+shift extensions are orthogonal to the allocation problem we study and lie outside our baseline
+model. For a subgroup target G, P X q is the covariate distribution conditional on G, so
+θ∗ q = EXq ∼PXq [E(Yq | Xq )] = E(Yq | Xq ∈ G)
+is the corresponding segment mean.
+For brevity, we consider scalar mean responses and write the estimand as the target-population
+mean θ∗ q := EPq [Yq ], where the relevant population is encoded by the marginal covariate distribution
+P X q . Thus changing P X q from the full respondent population to a subgroup distribution changes
+θ∗ q from an aggregate mean to the corresponding subgroup mean, without changing the allocation
+formulation. Given importance weights {wq }Q q=1, reflecting the relative economic value of estimation
+accuracy for each unit (e.g., margin or shortage-cost exposure in demand sensing, churn risk in
+service monitoring, launch investment in product testing, or strategic priority in survey design),
+the goal is to choose sample sizes {nq }Q q=1 to minimize the weighted aggregate MSE:
+min
+{nq }
+Q∑
+q=1
+wq E
+[
+(ˆθq − θ∗ q )2
+]
+s.t.
+Q∑
+q=1
+cq nq ≤ B.
+This objective has a decision-theoretic foundation: when the firm’s downstream decision for unit q
+depends on ˆθq and the resulting loss is smooth, a second-order Taylor expansion around the truth
+shows that, to second order, expected decision regret is proportional to ∑ q wq E[(ˆθq − θ∗ q )2], where
+Preprint
+9
+wq reflects the curvature of unit-level decision loss at the optimum. Minimizing weighted MSE thus
+serves as a local quadratic approximation to minimizing total decision regret across the portfolio
+of insight tasks.
+The per-label cost for unit q is cq > 0, and the total human-validation budget is B. Throughout,
+q is the unit to which human validation is allocated; Table 1 lists examples beyond the survey
+setting used in our empirical sections. The framework extends in two directions. First, the allocation
+unit can be a question module rather than a single question: many surveys group questions into
+thematic modules and assign each respondent to one or more modules, as in split questionnaire
+designs (Raghunathan and Grizzle 1995). Second, the estimand can be vector-valued (e.g., choice
+shares, regression coefficients, or conjoint partworths), with the scalar difficulty derived from a
+sandwich covariance; Section 2.4 develops this M -estimation extension, with the full derivation
+and an allocation illustration for choice-share estimation in a multinomial logit (MNL) model in
+Appendix EC.1.
+Table 1 Examples of AI-enabled human-validation allocation problems.
+Application Allocation unit q AI prediction layer Human ground
+truth
+Estimand
+Demand sensing from
+reviews/chat logs
+Product category,
+region, issue type
+LLM-coded
+sentiment, issue, or
+demand signal
+Human audit
+label
+Mean,
+proportion
+Service-quality
+monitoring
+Queue, agent team,
+issue class
+AI quality score or
+escalation flag
+Human QA audit Defect or
+recovery-risk rate
+Product / concept
+testing
+Concept, segment,
+choice task
+LLM-predicted rating
+or choice
+Human rating or
+choice
+Mean preference,
+MNL/conjoint
+partworths
+Content / promotion
+evaluation
+Creative,
+campaign, segment
+LLM persuasiveness
+or brand-safety score
+Human
+evaluation or
+follow-up
+Mean score,
+regression
+coefficients
+Survey / digital-twin
+study (this paper)
+Question LLM-predicted
+response
+Human survey
+response
+Mean, category
+probability
+Notes: In each instance the AI signal is cheap but of uneven, unknown reliability, human ground truth is costly
+and noisy, and the decision is where to direct limited human validation. Analytics at the operations–marketing
+interface is the focus; the same structure (cheap imperfect AI signal, costly noisy human label, Aq /nq uncertainty)
+applies more broadly to human-in-the-loop AI validation such as content moderation, AI-output auditing, and
+fraud/quality review. Rows with vector-valued estimands (italicized) are handled by the M -estimation extension
+(Section 2.4).
+Preprint
+10
+2.2. Prediction-Powered Inference (PPI and PPI++) and Rectification Difficulty
+An LLM provides a low-cost predictor f : X → Y 1, yielding a surrogate prediction Y LLM q,i := f (Xq,i).
+For each question q, the researcher has access to two data sources. The labeled sample consists of
+paired observations (Xq,i, Yq,i, Y LLM q,i ), where Xq,i ∼ P X q , Yq,i ∼ Pq (· | Xq,i), and the LLM is queried
+on the same covariates, prompt, or respondent profile so that Y LLM q,i = f (Xq,i). The LLM-only
+pool consists of LLM predictions generated from covariates drawn from the same target marginal
+distribution P X q , without collecting human responses. This pool need not be one-to-one matched
+with the labeled respondents, and it is only required to share the same target marginal covariate
+distribution P X q . Examples include digital-twin surveys, where the LLM is queried using the same
+respondent profile as the human respondent, and market research panels, where sampled consumer
+profiles are used both to collect human responses and to prompt the LLM. We write
+¯Yq,nq := 1 nq
+nq∑
+i=1
+Yq,i, ¯Y LLM q,nq := 1 nq
+nq∑
+i=1
+Y LLM q,i , ¯Y LLM q,mq := 1 mq
+mq∑
+j=1
+Y LLM q,j .
+We first recall the original PPI construction and then introduce its tuned PPI++ form.
+Prediction-powered inference (PPI) (Angelopoulos et al. 2023a) corrects the LLM-only mean
+using the discrepancy observed in the labeled sample. For mean estimation, the PPI estimator is
+ˆθPPI q = ¯Yq,nq + ( ¯Y LLM q,mq − ¯Y LLM q,nq ) = ¯Y LLM q,mq + 1 nq nq∑ i=1 ( Yq,i − Y LLM q,i ) . (1)
+The correction term removes LLM bias because the labeled-sample LLM mean and the LLM-
+only mean target the same population expectation. Thus the labeled-sample uncertainty in PPI is
+governed by the residual Yq − Y LLM q .
+PPI++ (Angelopoulos et al. 2023b) generalizes this construction by allowing the LLM correction
+to be weighted. For a tuning parameter λ, it estimates θ∗ q = E[Yq ] by
+ˆθPPI++ q (λ) = ¯Yq,nq + λ ( ¯Y LLM q,mq − ¯Y LLM q,nq ) = λ ¯Y LLM q,mq + 1 nq nq∑ i=1 ( Yq,i − λY LLM q,i ) . (2)
+The first representation shows the human sample mean plus a prediction-powered correction; the
+second representation shows that the labeled-sample uncertainty is governed by the tuned residual
+˜Yq (λ) := Yq − λY LLM q .
+1 The notation f (X) is a shorthand for the LLM prediction generated under the chosen prompting and decoding
+protocol. It does not require the prediction to be deterministic in X: if the LLM call has additional randomness, one
+may write f (X, ξ), and all expectations, variances, and covariances involving Y LLM are taken over both X and this
+LLM randomness. We suppress ξ for brevity.
+Preprint
+11
+For any fixed λ and a nonadaptive sample drawn from the target distribution, Eq. (2) is unbi-
+ased because the LLM-only mean and the labeled-sample LLM mean have the same population
+expectation.
+For fixed coefficients and counts with independent labeled and synthetic samples, the variance
+decomposes as
+Var
+(ˆθPPI++ q (λ) ) = λ2 mq Var ( Y LLM q ) + 1 nq Var ( Yq − λY LLM q ) . (3)
+For the labeled-sample component that governs allocation in the SDR regime below, the residual-
+variance-optimal PPI++ tuning parameter within [0, 1] is the projected regression coefficient:
+λ∗ q := Π[0,1]
+( Cov(Yq , Y LLM q )
+Var(Y LLM q )
+)
+. (4)
+The rectification difficulty of question q is the tuned residual variance
+Aq := Aq (λ∗ q ) := Var ( ˜Yq (λ∗ q ) ) = Var ( Yq − λ∗ q Y LLM q ) = min λ∈[0,1] Var(Yq − λY LLM q ). (5)
+If Var(Y LLM q ) = 0, we set λ∗ q = 0, so that Aq = Var(Yq ). This tuned residual variance sets the labeled-
+sample variance of the PPI++ estimator (Angelopoulos et al. 2023b), determines the optimal
+stratum sampling rates of stratified PPI (Fisch et al. 2024), and is called rectification difficulty by
+Ye and Yoganarasimhan (2026).
+We define Aq relative to the chosen coefficient interval λ ∈ [0, 1], following the clipping option
+that Angelopoulos et al. (2023b, Section 6.2) use for general M -estimation. This interval includes
+the human-only and unit-weight PPI estimators. Appendix EC.2.4 extends the analysis to any fixed
+finite interval, with its corresponding oracle difficulty; on the Twin pool, [0, 1] gives lower mean
+realized MSE than [0, 2] or unrestricted coefficients at the four reported budgets (Appendix EC.5.4).
+Aq is the human-response variance remaining after the chosen AI signal is optimally used within
+the coefficient range [0, 1]. It combines differences across respondents, noise in each respondent’s
+own answers, and AI prediction error. Paired observations do not separate these sources, and
+the allocation does not need to, because the precision of the estimate depends on their total. Its
+operational role is the same across the examples in Table 1: combined with wq , cq , and the current
+count, it determines the marginal value of another label.
+Why a point predictor, and where calibration fits. The LLM prediction f (X) enters our
+formulation only as a control variate: the coefficient λ∗ q is the variance-minimizing control-variate
+weight within [0, 1] (Angelopoulos et al. 2023b). At the population optimum in the SDR benchmark,
+PPI++ weakly reduces the labeled-sample variance relative to the human-only estimator, since
+λ=0 is always feasible. The estimand θ∗ q and the unbiasedness of the correction do not require
+the LLM response distribution to be correct; richer LLM use only changes the predictor f . In
+Preprint
+12
+particular, when the LLM is queried multiple times per profile, under conditional independence
+of decoding randomness and the human response given X, replacing the stochastic predictor by
+the conditional mean E[f (X, ξ) | X] weakly lowers the population-optimal Aq . We treat the LLM
+as a fixed, pre-trained predictor (a frozen off-the-shelf model in our experiments), which avoids
+training leakage but does not by itself validate plug-in intervals under adaptive allocation; were f
+fine-tuned on the same human labels, one would instead use cross-fitting (Zrnic and Cand`es 2024).
+Ye et al. (2025b) study how to split a limited set of human labels between fine-tuning the predictor
+and rectification.
+Calibration is complementary to this allocation problem rather than a substitute for it. A cal-
+ibrated, fine-tuned, ensembled, or repeatedly queried LLM simply defines a different prediction
+protocol and can reduce the rectification difficulty Aq . Our problem begins after this protocol is
+fixed: given many target units and a limited human-validation budget, how should the firm allo-
+cate paired human labels when the resulting Aq values are unknown? Improving the predictor
+and allocating scarce human validation across units are thus orthogonal levers, and our framework
+addresses the second. Because LLM-only predictions can be generated cheaply for a large pool of
+target-sampled covariate profiles, we work in the synthetic-data-rich (SDR) regime and set mq → ∞
+for theoretical analysis. This isolates the human-label allocation problem: the synthetic pool size
+mq is not a decision variable and can be chosen independently of the human-label allocation {nq }.
+As mq → ∞, the first term in Eq. (3) vanishes and the tuned PPI++ estimation variance reduces
+to
+Var
+(ˆθPPI++ q (λ∗ q ) ) = Aq nq ,
+which implies that optimal survey allocation is governed by {Aq }.
+2.3. Online Learning Framework and Regret
+We now frame the budget allocation problem as an online learning problem. Under the
+SDR benchmark of Section 2.2, the design objective from Section 2.1 reduces to minimiz-
+ing ∑ q wq Var(ˆθPPI++ q (λ∗ q )) = ∑ q wq Aq /nq . If the rectification difficulties {Aq } were known, this
+becomes
+min
+{nq }
+Q∑
+q=1
+wq
+Aq
+nq
+s.t.
+Q∑
+q=1
+cq nq ≤ B.
+The optimal solution follows a Neyman-type square-root allocation rule:
+n∗ q = B∑Q
+j=1
+√
+wj Aj cj
+√
+wq Aq
+cq
+, q ∈ T . (6)
+Thus, questions that are more important (large wq ), harder to rectify (large Aq ), or cheaper (small
+cq ) receive more human labels. We refer to Eq. (6) as the oracle allocation.
+Preprint
+13
+However, this oracle is not directly implementable because it requires knowledge of {Aq }. Since
+Aq = Var(Yq − λ∗ q Y LLM q ) and λ∗ q is itself unknown, the difficulty depends on the joint distribution of
+human responses and LLM predictions, is unknown before any human data are collected, and varies
+across questions, populations, and LLM models. One could run a pilot survey to estimate {Aq }
+before committing to an allocation, but this requires choosing how much of the budget to spend
+on the pilot versus the main study, and pilot estimates from a small sample may be unreliable.
+Our online formulation instead uses each acquired pair to update the selected question’s coefficient
+and rectification difficulty throughout acquisition. These updated estimates and their confidence
+bounds determine subsequent acquisitions. Thus the observations used to learn the allocation inputs
+depend on earlier allocation decisions, and the regret analysis must account for this feedback.
+We model data collection as a sequential allocation process. After t human labels have been
+acquired, a policy selects the next question qt ∈ T based on the available observations. It acquires
+one additional human response for that question (paying cost cqt ) and queries the LLM on the
+same covariates, obtaining the (t + 1)st acquired pair (Yqt , Y LLM qt ). The new pair is added to that
+question’s data, its coefficient is refitted as ˆλqt,t+1, and all its residuals are recomputed using that
+coefficient. Let nq,t be the number of human–LLM pairs collected for question q up to time t, and
+let nq,B be the final allocation to question q when the algorithm terminates.
+An adaptive policy π = {πt} uses πt to map the history ht of the first t acquired pairs, including
+initialization, to the next question qt. Because {Aq } are unknown, the policy faces an exploration–
+exploitation trade-off: sampling a question to reduce uncertainty in its difficulty estimate versus
+allocating budget to questions that appear most impactful under current estimates.
+We measure performance by regret, which is the gap between the expected terminal objective
+achieved by π and that of the oracle allocation:
+R(B) := Eπ
+[ Q∑
+q=1
+wq
+Aq
+nq,B
+]
+−
+Q∑
+q=1
+wq
+Aq
+n∗ q .
+The goal is to design an online allocation policy with vanishing terminal regret as B grows. The
+next section develops TRD-UCB, a UCB-based algorithm that learns {Aq } from PPI++ tuned
+residuals and achieves R(B) = O(ln B/B 2) under the assumptions of Section 3.4.
+We note that the LLM augmentation and the adaptive allocation address complementary aspects
+of the problem. In the PPI++ setting, the coefficient λ∗ q determines the rectification difficulty
+Aq for each question, and the adaptive policy learns both from the acquired pairs and assigns
+human labels accordingly. From this point onward, the paper formulates and analyzes the allocation
+problem under the PPI++ setting, and Aq always denotes the tuned PPI++ difficulty APPI++ q =
+Var(Yq − λ∗ q Y LLM q ). The adaptive allocation problem then uses the single objective ∑ q wq Aq /nq ,
+with heterogeneity in these tuned difficulties driving the value of online learning.
+Preprint
+14
+2.4. Beyond Means: General M -Estimation Targets
+The scalar mean developed above is our running formulation and the cleanest way to present
+the allocation logic, but many analytics targets are decision models (category probabilities,
+demand regressions, service-quality response models, conjoint/choice partworths) written as M -
+estimators. For unit q, let θ∗ q ∈ arg minθ E[ℓq (Xq , Yq ; θ)] with score ψq = ∇θ ℓq , and AI surrogate
+score ψAI q (X; θ) = ψq (X, fq (X); θ). The PPI++ estimating equation corrects the human score by
+the AI score:
+0 = 1 nq ∑ i ψq (Xq,i, Yq,i; θ) + λq ( E[ψAI q (Xq ; θ)] − 1 nq ∑ i ψAI q (Xq,i; θ) ) . (7)
+Under standard regularity and the synthetic-data-rich benchmark, √nq ( ˆθq − θ∗ q ) ⇒
+N (0, H −1 q V ∆ q (λq )H −⊤ q ), where Hq is the population Hessian and V ∆ q (λq ) = Var(ψq (Xq , Yq ; θ∗ q ) −
+λq ψAI q (Xq ; θ∗ q )). The 1/nq structure is preserved: for any degree-one homogeneous scalar design cri-
+terion g (a weighted trace for A-optimality, the dth root of the determinant for D-optimality), define
+the scalar difficulty Aq = minλ∈[0,1] g(H −1 q V ∆ q (λ)H −⊤ q ). The oracle again minimizes ∑ q wq Aq /nq
+under the validation budget, so the index of Section 3 can be computed in the same way once
+rectification difficulty is computed from a scalarized PPI++ sandwich covariance instead of a
+scalar residual variance; its confidence radius and regret guarantee do not yet cover this case.
+Appendix EC.1 gives the full derivation and illustrates the allocation for choice-share estimation
+in an MNL choice model.
+The regret theorem in Section 3 is stated for scalar means, where finite-sample concentration is
+transparent. For general M -estimators the oracle structure and UCB implementation are identical
+once confidence radii for the scalar difficulty estimates are available; establishing those radii remains
+open.
+3. Algorithm Design and Regret Analysis
+This section develops TRD-UCB, the policy that implements the TRD framework of Section 2
+with an upper confidence bound. We first motivate the algorithm design through a marginal-
+efficiency interpretation of the oracle allocation in Section 3.1, then construct the UCB index that
+replaces unknown difficulties with confidence-adjusted estimates in Section 3.2, and present the
+full algorithm in Section 3.3. Section 3.4 establishes the regret guarantee.
+3.1. Oracle Case with Known Aq : Marginal-Efficiency Interpretation
+Recall from Section 2 that Var(ˆθPPI++ q (λ∗ q )) = Aq /nq with Aq = Var(Yq − λ∗ q Y LLM q ). To motivate our
+adaptive approach, we first analyze the case where the rectification difficulties Aq are known, but
+the budget is allocated sequentially. We frame this through the lens of Marginal Efficiency.
+Preprint
+15
+To build intuition, consider two survey questions with A1 = 4, A2 = 1 and equal weights and
+costs (wq = cq = 1). The oracle allocates n∗ 1 = 2n∗ 2 (proportional to √ Aq ). Suppose both questions
+currently have nq = 10 samples. The marginal efficiency of adding one more sample to question 1
+is A1/n2 1 = 4/100 = 0.04, versus A2/n2 2 = 1/100 = 0.01 for question 2. The greedy rule correctly
+directs the next sample to the harder question.
+More generally, consider the current state at round t, where each unit q has been allocated nq,t
+samples. If we were to allocate one additional sample to unit q, the objective function ∑ q wq Aq nq
+would decrease. The Marginal Variance Reduction is given by the negative partial derivative with
+respect to nq :
+− ∂ ∂nq
+(
+wq
+Aq
+nq
+)
+= wq Aq
+n2 q
+Since each sample for unit q costs cq , we define the Marginal Efficiency Index Iq,t as the variance
+reduction per unit of currency spent:
+I ∗ q,t = Marginal Variance Reduction Marginal Cost = wq Aq cq n2 q,t .
+A policy that greedily selects q = arg max I ∗ q,t at each step converges to the optimal oracle alloca-
+tion n∗ q , because the greedy rule drives the system toward a state where the marginal efficiency
+wq Aq /(cq n2 q ) is equalized across all q, which is precisely the first-order condition of the Lagrangian
+of the static optimization problem. Operationally, I ∗ q,t measures the marginal value of one addi-
+tional unit of human oversight per dollar spent on unit q, and the oracle allocation equalizes it
+across the portfolio of insight tasks.
+3.2. UCB Index Construction
+In practice, Aq is unknown. The key role of the LLM is to produce cheap paired predictions
+f (X) so that each costly human label immediately yields information about the tuned residual
+˜Y (λ) = Y − λf (X). In the PPI++ construction used here, both the tuning coefficient and the
+tuned residual variance are learned online from the same paired observations. Let t denote the
+total number of acquired human labels, including initialization, and let nq,t be the count for unit
+q. Define
+ˆλq,t := Π[0,1]
+( ˆCovt(Yq , Y LLM q )
+ˆVart(Y LLM q )
+)
+, (8)
+where ˆCovt and ˆVart are empirical centered moments based on the nq,t paired samples collected for
+unit q (using denominator nq,t in the covariance/variance ratio). If the empirical predictor variance
+is zero, we set ˆλq,t = 0. All sampled predictions are then equal, so their empirical covariance with
+the human responses is also zero and every coefficient gives the same residual variance. In either
+Preprint
+16
+case, ˆλq,t minimizes the sample residual variance over [0, 1]; using denominator nq,t − 1 instead of
+nq,t in both moments leaves the ratio unchanged.
+Let ˆAq,t(ˆλq,t) be the sample variance of the tuned residuals:
+ˆAq,t(ˆλq,t) = 1 nq,t − 1
+nq,t∑
+i=1
+(
+˜Yq,i(ˆλq,t) − ¯˜Yq,t(ˆλq,t) )2 . (9)
+A naive plug-in greedy approach using the empirical variance ˆAq,t(ˆλq,t) can under-sample a unit
+whose true Aq is high but whose initial ˆAq,t(ˆλq,t) was accidentally low.
+To address this, we use the Upper Confidence Bound (UCB) principle. The PPI++ confidence
+radius ρ++ q,t := r(t, nq,t), defined in Eq. (EC.2), controls the difference between the minimum empiri-
+cal and population residual standard deviations. Both minima are over the same coefficient interval.
+Because the fitted coefficient attains the empirical minimum, this bound accounts for its data
+dependence without requiring a separate concentration bound for ˆλq,t around λ∗ q .
+On the event Gt established in Lemma EC.1,
+Aq ≤ AUCB q,t (ˆλq,t), AUCB q,t (ˆλq,t) :=
+(√
+ˆAq,t(ˆλq,t) + ρ++ q,t
+)2
+.
+We define the TRD-UCB index to prioritize units that either have high estimated difficulty
+(exploitation) or high estimation uncertainty (exploration):
+I UCB q,t = wq AUCB q,t (ˆλq,t) cq n2 q,t .
+The confidence bound above contains the question-dependent ˆAq,t(ˆλq,t): when a unit’s estimated
+difficulty is small, its optimistic index falls quickly as its count grows, and the next labels go to
+units whose estimated difficulty or remaining uncertainty is larger. No unit is abandoned: as the
+other counts grow, the index of an easy unit rises again relative to theirs, so every unit retains a
+positive share, in line with the Neyman rule that allocates proportionally to
+√
+Aq .
+3.3. Algorithm Description
+TRD-UCB (Algorithm 1) first acquires a fixed number K ≥ 2 of labels per unit to make ˆAq,t(ˆλq,t)
+well-defined, then repeatedly allocates the next human label to the unit with the largest UCB
+index. Each allocation uses the LLM on the same covariate/prompt to produce a paired prediction,
+refits the PPI++ tuning coefficient for that question, and updates the tuned residual variance. The
+confidence radius for every unit is recomputed at each selection time using the current t. It then
+proceeds sequentially until the remaining budget falls below cmax := maxq cq .
+For exposition, the policy updates after each human label. In batched operations (daily audit
+queues, labeling or survey waves, multi-round concept tests), the same index is recomputed at
+batch boundaries to allocate the next batch, so real-time per-instance adaptation is not required.
+Preprint
+17
+Algorithm 1 TRD-UCB: UCB-Based Online Human-Validation Allocation with PPI++
+1: Input: Budget B ≥ K ∑ q cq , costs {cq }Q q=1, weights {wq }Q q=1, fixed confidence δ0 ∈ (0, 1), fixed
+integer K ≥ 2, LLM predictor f , coefficient interval [0, 1].
+2: Confidence inputs: Known outcome and prediction ranges from Assumption 1, used in r(t, s)
+of Eq. (EC.2).
+3: for each unit q ∈ {1, . . . , Q} do ▷ Initialization Phase
+4: Sample K initial covariates {Xq,i}K i=1 ∼ P X q .
+5: Collect paired samples {(Yq,i, Y LLM q,i )}K i=1 where Y LLM q,i = f (Xq,i).
+6: Fit ˆλq,QK = Π[0,1]
+( ˆCovq,K (Yq , Y LLM q )/ˆVarq,K (Y LLM q ) ) , where the empirical moments use the
+K pairs for unit q.
+7: Compute tuned residuals ˜Yq,i(ˆλq,QK ) = Yq,i − ˆλq,QK Y LLM q,i for i ≤ K, set nq,QK = K, and
+compute ˆAq,QK (ˆλq,QK ) by Eq. (9).
+8: Set t ← QK and Bt ← B − ∑Q q=1 cq K; use the zero-variance convention in Eq. (8) for every fit.
+9: for t = QK, QK+1, . . . until Bt < maxq cq do ▷ UCB Selection Phase
+10: Selection through UCB Indices:
+11: For each q, set ρ++ q,t = r(t, nq,t) and compute
+I UCB q,t = wq · AUCB q,t (ˆλq,t) cq n2 q,t , AUCB q,t (ˆλq,t) = (√ ˆAq,t(ˆλq,t) + ρ++ q,t )2 .
+12: Select qt = arg maxq I UCB q,t , breaking ties by a fixed ordering.
+13: Query & LLM Pair:
+14: Sample a new covariate Xqt ∼ P X qt from the target population.
+15: Query human label Yqt ∼ Pqt (· | Xqt )
+16: Generate LLM prediction Y LLM qt = f (Xqt ) for the same Xqt .
+17: Update:
+18: Let nqt,t+1 = nqt,t + 1 and Bt+1 = Bt − cqt .
+19: Refit ˆλqt,t+1 = Π[0,1]
+( ˆCovqt,t+1(Yqt , Y LLM qt )/ˆVarqt,t+1(Y LLM qt ) ) using all nqt,t+1 pairs for unit
+qt.
+20: Recompute tuned residuals ˜Yqt,i(ˆλqt,t+1) = Yqt,i − ˆλqt,t+1Y LLM qt,i for i ≤ nqt,t+1, then update
+ˆAqt,t+1(ˆλqt,t+1).
+21: Carry each unselected unit’s count and fitted statistics forward to t + 1.
+22: Output: For each q, report the PPI++ estimate ˆθPPI++ q = ¯Yq,nq + ˆλq,B ( ¯Y LLM q,mq − ¯Y LLM q,nq ) with
+mq ≫ nq , where ˆλq,B is the last updated estimate of λ∗ q for unit q at termination.
+Preprint
+18
+3.4. Regret Analysis
+We now state the main theoretical guarantee for TRD-UCB (Algorithm 1). Recall Aq := Aq (λ∗ q ) =
+Var(Yq − λ∗ q Y LLM q ). Let nq,B be the total number of human labels allocated to question q when the
+algorithm stops under budget B. Define cmin := minq cq , cmax := maxq cq , and Tmax := ⌊B/cmin⌋. The
+oracle allocation is
+n∗ q = B∑Q
+j=1
+√
+wj Aj cj
+√
+wq Aq
+cq
+, Λ :=
+Q∑
+j=1
+√
+wj Aj cj , βq := n∗ q
+B =
+√
+wq Aq /cq
+Λ .
+The regret is defined as
+R(B) := E
+[ Q∑
+q=1
+wq Aq
+nq,B
+]
+−
+Q∑
+q=1
+wq Aq
+n∗ q . (10)
+We impose two assumptions for the theoretical analysis of Algorithm 1. Throughout, we assume
+wq > 0 and cq > 0 for all q, and that the budget is large enough for initialization: B ≥ ∑Q q=1 cq K.
+Assumption 1. For each q ∈ [Q],
+Yq ∈ [LY , UY ], Y LLM q ∈ [LY LLM , UY LLM ] almost surely.
+Define RY := UY − LY , RY LLM := UY LLM − LY LLM , R := RY + RY LLM . Then ˜Yq (λ) has range at most
+R for every λ ∈ [0, 1].
+Assumption 2. We assume Amin := minq Aq > 0, where Aq = minλ∈[0,1] Var(Yq − λY LLM q ).
+Assumption 1 requires outcomes and LLM predictions to be bounded, which ensures uniform con-
+centration of the tuned residual variance over λ ∈ [0, 1]. This holds for bounded survey responses
+and LLM-coded predictions, as in Likert scales, binary choices, or bounded-range ratings. Assump-
+tion 2 requires positive residual variance for every question after optimal correction within [0, 1],
+ensuring positive oracle allocation shares.
+Because the adaptive loop of Algorithm 1 stops once the remaining budget falls below cmax, every
+question is affordable at every selection time, with no extra assumption on heterogeneous costs.
+With these assumptions, we have the following theoretical guarantee for the regret of Algorithm 1.
+Theorem 1. Suppose Assumptions 1–2 hold. Hold Q, the positive weights and costs, the question
+distributions, and the outcome and prediction bounds fixed. Run Algorithm 1 with fixed δ0 ∈ (0, 1)
+and fixed integer K ≥ 2. There exist finite constants C and B0, depending only on these fixed
+quantities, such that for every B ≥ B0,
+R(B) ≤ C ln
+(
+2Q(Tmax + 1)5/δ0 )
+B2 = O
+( ln B
+B2
+)
+.
+The same regret order holds for any fixed finite coefficient interval, provided every question has
+positive optimal residual variance within that interval (Appendix EC.2.4). The proof proceeds in
+three steps. We present the key constructions and results here; complete algebraic details are in
+Appendix EC.2.
+Preprint
+19
+Step I: PPI++ Good Event and Optimism The fitted coefficient minimizes the empirical
+residual variance, just as λ∗ q minimizes the population residual variance over [0, 1]. The difference
+between the two minimum standard deviations is at most their largest pointwise difference. Uniform
+concentration over coefficients and deterministic sample counts therefore yields events Gt with
+P(Gc t ) ≤ δ0/(t + 1)3. Lemma EC.1 also gives
+P
+( ⋃
+t≥m
+Gc t
+)
+≤ δ0
+2m2 , m ≥ 2.
+Optimism. On Gt, the confidence radius ρ++ q,t satisfies
+√
+Aq ≤
+√
+ˆAq,t(ˆλq,t) + ρ++ q,t ,
+and hence Aq ≤ AUCB q,t (ˆλq,t). Therefore the true marginal-efficiency index is upper-bounded by the
+optimistic index:
+I ∗ q,t = wq Aq cq n2 q,t ≤ I UCB q,t := wq AUCB q,t (ˆλq,t) cq n2 q,t .
+This establishes optimism; allocation tracking additionally uses the selection comparison and stop-
+ping rule stated below.
+Step II: Allocation Gap Bound Write C0 := K ∑ q cq , DB := B − C0 − cmax, and βmin :=
+minq βq > 0. The stopping rule gives a question qa with nqa,B − K ≥ βqa DB . Just before its last
+adaptive acquisition, the total count ta satisfies ta ≥ βminDB . Define mB := ⌊βminDB ⌋ and HB :=
+⋂
+t≥mB Gt. For sufficiently large B, P(Hc B ) = O(B−2). On HB , optimism holds at ta, where every
+candidate is affordable, and the UCB selection comparison yields
+|nq,B − n∗ q | = O (√ B ln B ) , ∀q ∈ [Q]. (11)
+Step III: From Allocation Gaps to Regret We convert the allocation gaps into regret via
+a second-order Taylor expansion of fq (n) = wq Aq /n around n∗ q . Summing over questions:
+Q∑
+q=1
+[
+fq (nq,B ) − fq (n∗ q ) ] = − Q∑
+q=1
+wq Aq
+(n∗ q )2 (nq,B − n∗ q )
+| {z }
+Term 1
++
+Q∑
+q=1
+wq Aq
+ξ3 q (nq,B − n∗ q )2
+| {z }
+Term 2
+.
+Term 1 telescopes by the optimality condition wq Aq /(n∗ q )2 = (Λ2/B2)cq , yielding Term 1 =
+(Λ2/B2)RemB where RemB ∈ [0, cmax) is the leftover budget, contributing O(1/B 2). Term 2 is
+bounded using Eq. (11): each squared gap is O(B ln B), and the 1/ξ 3 q ≈ 1/(n∗ q )3 ∼ 1/B3 prefactor
+yields a total of O(ln B/B2). For sufficiently large B, Eq. (11) ensures ξq ≥ n∗ q /2 on HB . On its com-
+plement, the objective gap is bounded by Vmax := ∑ q wq Aq /K. Thus P(Hc B ) = O(B−2) contributes
+only O(B−2) to expected regret.
+Preprint
+20
+4. Synthetic Data Analysis
+We first study a controlled setting with rectification difficulties known only for evaluation. Each
+condition uses 500 replications, and all policies see the same draws within a replication.
+4.1. Experiment Setup
+We simulate Q = 100 survey questions with equal normalized weights wq = 1/Q and unit costs
+cq = 1. Question q has variance scale
+vq = h sinh h eUq , Uq i.i.d. ∼ Uniform(−h, h). (12)
+The normalization keeps E[vq ] = 1 as h changes, while the dispersion of vq increases with h. At
+the baseline h = 2, the coefficient of variation of vq is approximately 1.04. Each replication draws
+an independent collection of question characteristics. For each question, paired human and AI
+observations follow
+S = √vq ( ρq Z + √ 1 − ρ2 q ε ) ,
+Y = √vq (Z + ση η),
+where Z, ε, η are independent standard normals, ση = 0.5, and ρq
+i.i.d.
+∼ Beta(2, 1) at baseline. Here
+S denotes the AI prediction Y LLM q . The target mean is θ∗ q = 0. Before the observations are clipped
+to [−10, 10], the optimal coefficient is λ∗ q = ρq and the rectification difficulty is Aq = vq (1 − ρ2 q + σ2 η ).
+Table 2 Baseline synthetic design. Each condition uses 500 independent replications.
+Feature Baseline Sensitivity or role
+Questions and weights Q = 100, wq = 1/Q, cq = 1 Weighted per-question loss
+AI quality ρq ∼ Beta(2, 1) Mean 0.3, 0.5, 2/3, 0.8, 0.9 at concentration 3
+Variance heterogeneity h = 2 h = 0.5, 1, 1.5, 2
+Human noise ση = 0.5 Fixed across conditions
+Paid initialization K = 3 labels per question Fixed across conditions
+Budget B ≤ 2,000 Sensitivities at B = 2,000
+Policy parameters γ = 0.08; ν0 = 2; c = 5; α = 0.5 Fixed across conditions; selection: Appendix EC.3
+Policy definitions. Figure 2 organizes the methods by their allocation rule and final estima-
+tor. Comparisons with human-only baselines assess the combined gains from AI-based correction
+and allocation, whereas comparisons with Uniform retain the same PPI++ estimator and assess
+allocation gains. The three TRD policies share the residual-variance criterion and differ in their
+exploration rules. Below, Traditional and TS-Neyman denote the human-only methods, and Uni-
+form denotes uniform allocation with PPI++ estimation.
+All policies start with K = 3 paid labels per question. Let nq denote the current sample count,
+ˆAq the sample variance of the fitted residuals Y − ˆλq S (Eq. (9)), and b the budget spent so far.
+Preprint
+21
+Fixed allocation
+shares set before labeling, or once after a pilot
+Online learning
+allocation updated after every label
+Human-only
+sample mean
+AI-augmented
+PPI++ with learned ̂λq
+Traditional (human-only) TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle: fixed shares from the true Aq (benchmark; not implementable)
+Figure 2 Methods compared in Sections 4 and 5. Rows distinguish human-only and AI-augmented estimation;
+columns distinguish allocation rules. The TRD policies share the residual-variance criterion and differ
+in exploration. Line styles are used in subsequent comparison figures.
+Human-only methods report the sample mean; AI-augmented methods report ¯Yq + ˆλq (µS,q − ¯Sq ),
+with the coefficient fitted using all acquired pairs and µS,q the target-population AI mean.
+Traditional and Uniform acquire the next label from a question with the fewest observations and
+differ only in their final estimators. TS-Neyman, proposed by Morikawa et al. (2026), uses posterior
+sampling of human-response variances to guide adaptive allocation. We include it as a human-
+only benchmark, with task means estimated from the acquired human labels. StratPPI adapts the
+design of Fisch et al. (2024). Because our data lack autorater confidence scores, a uniform paid pilot
+uses a fraction α of the budget remaining after initialization to estimate coefficients and residual
+variances. Subsequent acquisitions follow fixed shares pq ∝
+√
+wq ˆAq /cq , while final coefficients are
+refitted using all acquired pairs.
+In the experiments, TRD-UCB uses a practical version of the index of Algorithm 1: it selects
+the affordable question maximizing
+wq { ˆAq + κq }
+cq n2 q , κq = γ
+
+
+
+1
+¯R
+√
+2 ˆAq ln(b + 1)
+nq − 1 + ln(b + 1) nq − 1
+
+
+ , (13)
+where ¯R is a fixed normalization constant. The bonus is an empirical-Bernstein radius scaled by
+the exploration multiplier γ, replacing the theoretical radius r(t, s) in Eq. (EC.2); γ = 0 gives the
+plug-in greedy rule.
+TRD-TS adapts TS-Neyman to the TRD framework by replacing raw human-response variance
+with learned rectification difficulty and using the common PPI++ estimator. It draws ˜Aq from
+a working posterior and selects the affordable question maximizing wq ˜Aq /(cq n2 q ). Whereas TRD-
+UCB explores through a confidence bonus, TRD-TS explores through posterior sampling. TRD-ε-
+Greedy follows the decaying-exploration form analyzed by Auer et al. (2002): it selects an affordable
+Preprint
+22
+question uniformly at random with probability ετ = min{1, cQ/τ }, and otherwise maximizes the
+plug-in index wq ˆAq /(cq n2 q ), where τ counts acquisitions after initialization.
+The Oracle uses population difficulties to track target shares proportional to
+√
+wq Aq /cq , subject
+to acquisition feasibility. It serves as a benchmark rather than an implementable policy. Policy
+parameters are reported in Table 2 and held fixed across the main comparisons. Appendix EC.3
+provides implementation and parameter-selection details for the methods.
+The allocation-quality metric at budget B is
+Lalloc(B) =
+Q∑
+q=1
+wq Aq
+nq (B) . (14)
+For human-only output, expected MSE uses Var(Yq ) in place of rectification difficulty. The realized
+metric is ∑ q wq (ˆθq (B) − θ∗ q )2 for the fitted estimator, averaged over replications. A gap to the
+Oracle compares a method with the Oracle on the same metric and replication; figures report
+it as 100(Lm/LOracle − 1). The regret of Theorem 1 is measured against the continuous Neyman
+benchmark (∑ q √ wq Aq cq )2/B, shown in panel (c) of Figure 3.
+4.2. Numerical Results
+Budget comparison. Figure 3 compares the policies on both measures. On both measures, TRD-
+UCB has the smallest gap to the Oracle among the implementable policies at every budget shown,
+and it reaches the realized error of Uniform with 17.9% to 22.7% fewer labels at Uniform budgets
+from 1,000 to 2,000. The two comparisons of Section 4.1 separate at B = 2,000: among the TRD
+methods, which learn the same difficulty, the allocation-objective gap is 3.4% for TRD-UCB against
+6.9% for TRD-TS and 9.0% for TRD-ε-Greedy, whereas Uniform, which forms the same PPI++
+estimate but keeps uniform allocation, is 36.4% above the Oracle (Table EC.3). The two human-
+only methods are 75% to 128% above the Oracle at B = 2,000, and TRD-UCB’s realized error
+is about half that of Traditional. Table EC.3 reports both measures at B = 1,000 and 2,000 and
+the labels each policy saves relative to Traditional and to Uniform, and Table EC.11 reports the
+paired realized-error differences. Panel (c) reports TRD-UCB’s terminal allocation regret against
+the continuous Neyman benchmark at five budgets; between B = 2,000 and 10,000 it falls slightly
+faster than the ln B/B2 reference line.
+AI quality across questions. Figure 4 varies the mean µρ of ρq ∼ Beta(3µρ, 3(1−µρ)) while keeping
+the concentration at three. The center setting is exactly the baseline Beta(2, 1). Since quality
+varies by question, changing µρ changes relative rectification difficulties as well as the overall error
+scale. Across the five displayed settings, higher mean quality lowers the realized error of every AI-
+augmented method, whereas the human-only methods do not use the predictions and are unaffected.
+At all five means, TRD-UCB has the smallest gap to the Oracle among the implementable policies,
+Preprint
+23
+500 750 1000 1250 1500 1750 2000
+Human-label budget B
+3
+5
+10
+20
+30
+50
+100
+Expected MSE gap
+to Oracle (%, log scale)
+(a)
+500 750 1000 1250 1500 1750 2000
+Human-label budget B
+3
+5
+10
+20
+30
+50
+100
+Realized MSE gap
+to Oracle (%, log scale)
+(b)
+103 104
+Terminal budget B (log scale)
+10−2
+10−1
+100
+Allocation regret
+(×10−2, log scale)
+(c)
+TRD-UCB (Ours)
+ln B/B2 reference
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Figure 3 Synthetic budget comparison (Q = 100, ρq ∼ Beta(2, 1), h = 2; 500 replications). (a) Expected-MSE and
+(b) realized-MSE gaps to the Oracle (%), on logarithmic axes, with paired 95% Monte Carlo bands.
+(c) TRD-UCB allocation regret against the continuous Neyman benchmark, with a ln B/B 2 reference
+line. StratPPI is run separately at each budget.
+and its realized MSE is 21.3% to 26.0% below that of Uniform. The expected-MSE counterpart is
+in Appendix EC.4.1.
+0.3 0.4 0.5 0.6 0.7 0.8 0.9
+Mean AI quality E[ρq]
+2
+3
+4
+5
+6Realized MSE (×10−2)
+(a)
+0.3 0.4 0.5 0.6 0.7 0.8 0.9
+Mean AI quality E[ρq]
+3
+5
+10
+20
+30
+Realized MSE gap
+to Oracle (%, log scale)
+(b)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure 4 Synthetic AI-quality sensitivity at B = 2,000 and h = 2 (500 replications per setting). (a) Realized MSE
+(×10−2); (b) realized-MSE gap to the Oracle (%) of the AI-augmented methods, on a logarithmic axis,
+with paired 95% Monte Carlo bands; the human-only methods are omitted from (b). Beta concentration
+is three at all five means.
+Difficulty heterogeneity. Figure 5 changes h while retaining the baseline AI-quality distribution.
+At h = 0.5 every gap is small. The opportunity for targeted allocation grows with dispersion: the
+realized gap of Uniform rises from 6.4% to 36.7%, while TRD-UCB’s stays between 3.2% and
+3.6%. TRD-UCB’s mean realized MSE is below that of Uniform at every h, by 2.7% to 24.3%.
+It is the lowest among the implementable policies for h ≥ 1. The expected-MSE counterpart is in
+Appendix EC.4.1.
+Preprint
+24
+0.6 0.8 1.0 1.2 1.4 1.6 1.8 2.0
+Difficulty heterogeneity h
+3
+4
+5
+6Realized MSE (×10−2)
+(a)
+0.6 0.8 1.0 1.2 1.4 1.6 1.8 2.0
+Difficulty heterogeneity h
+2
+3
+5
+10
+20
+30
+Realized MSE gap
+to Oracle (%, log scale)
+(b)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure 5 Synthetic difficulty-heterogeneity sensitivity at B = 2,000 and ρq ∼ Beta(2, 1) (500 replications per h).
+(a) Realized MSE (×10−2); (b) realized-MSE gap to the Oracle (%) of the AI-augmented methods,
+on a logarithmic axis, with paired 95% Monte Carlo bands; the human-only methods are omitted from
+(b).
+5. Digital-Twin Data Analysis
+We next evaluate the allocation decision on the Twin-2K-500 digital-twin survey (Toubia et al.
+2025). Unlike the synthetic design, the paired human and AI responses and their rectification
+difficulty structure come from a fixed empirical question pool.
+5.1. Data and Setup
+We use the Wave 4 retest battery’s Q = 68 multiple-choice questions across 14 task types. Each
+question has 651–2,058 available respondents (mean 1,271), paired with GPT-4.1-mini digital-
+twin answers; human and AI responses are scaled to [0, 1]. The same respondents answered these
+questions in an earlier wave, so the data also show how stable human answers are. Averaged
+over respondents and questions, the agreement 1 − |y − y′| between a respondent’s earlier and
+Wave 4 answers is 0.817, against 0.757 between the digital-twin prediction and the Wave 4 answer,
+and questions with lower digital-twin agreement also tend to have lower test–retest agreement
+(correlation 0.62 across questions). Human answers are therefore noisy themselves, and part of
+each Aq is noise that no predictor could remove. Responses from the same person are correlated
+across questions. For given counts, the allocation objective has no cross-question covariance terms,
+and Theorem 1 does not require independence across questions.
+Figure 6 displays each question’s rectification difficulty against the coefficient λ∗ q constrained to
+[0, 1]. The difficulty ranges from 0.024 to 0.239 (CV 0.63). Twenty-one questions have constant AI
+predictions, making the slope unidentified, and five have negative unconstrained slopes clipped to
+zero. In both cases Aq equals the human-response variance, and all 68 questions satisfy Assump-
+tion 2. Appendix EC.5.4 reports each question’s variances, human–AI correlation, and coefficients.
+Preprint
+25
+0.0 0.2 0.4 0.6 0.8 1.0
+Constrained coefficient λ * q
+0.05
+0.10
+0.15
+0.20Rectification difficulty Aq
+Abs vs Rel Savings
+Allais Problem
+Anchoring
+Conjunction (Linda)
+Denominator Neglect
+False Consensus
+Framing Problem
+Less is More
+Myside Bias
+Nonseparability of Risks and Benefits
+Omission Bias
+Outcome Bias
+Probability Matching vs Maximizing
+WTA/WTP – Thaler Problem
+Figure 6 Rectification difficulty Aq versus constrained optimal PPI++ coefficient λ∗ q for the 68 Wave 4 questions,
+colored by task type. Zero coefficients include constant AI predictions and negative unconstrained
+slopes clipped to zero.
+The Twin comparison uses the policies and constants of Section 4.1, starting from K = 3 labels
+per question (B = 204). Each result averages 500 replications in which every question’s pairs are
+resampled with replacement from that question’s pool, and all policies see the same draws. The
+Oracle allocates with the true difficulties and uses the same estimator as the AI-augmented policies.
+Allocation MSE is summed over the 68 questions; in the text, realized MSE is reported per question.
+5.2. Policy Comparison
+Table 3 reports realized MSE at four budgets, and Table EC.4 the allocation objective. TRD-UCB
+has the lowest objective among the implementable policies at every evaluated budget from B = 500
+to 4,000 (Figure 7), with gaps to the Oracle of 5.2% at B = 500 and 3.8%, 2.1%, 1.5%, and 1.2%
+at B = 1,000 to 4,000. StratPPI’s gap falls from 6.4% to 1.9% and TRD-TS’s from 4.8% to 1.5%,
+and the gap of Uniform stays near 10%. The gap of TRD-ε-Greedy levels off at about 3.5% from
+B = 2,000 on because its random exploration rate cQ/τ falls quickly, so questions whose difficulty
+was underestimated early are rarely revisited.
+Figure 7 shows the corresponding budget path for the allocation objective and the fitted esti-
+mator. At B = 2,000, TRD-UCB’s mean realized MSE is 2.7% below that of Uniform and 5.1%
+below that of Traditional. It is also lower than that of StratPPI and TS-Neyman at every dis-
+played budget, with paired 95% Monte Carlo intervals excluding zero (Table EC.11). Uniform has
+lower realized MSE than TRD-UCB below about 1,650 labels (about 24 per question) and higher
+from 1,700 labels on. Table EC.11 reports the paired differences with the other benchmarks (with
+Preprint
+26
+TRD-ε-Greedy in Table EC.19), and Appendix EC.4.3 decomposes the gain over Traditional into
+AI correction, adaptive allocation, and the residual index. On this pool, allocating with known
+human-response variances instead of known Aq would raise the Oracle’s allocation objective by
+0.24%, because Aq /Var(Yq ) varies little across questions; in the Synthetic design, where AI quality
+varies across questions, the residual index lowers realized error by 4.2% relative to the raw-variance
+index at B = 2,000.
+Table 3 Twin realized MSE (×10−2, 68-question sum) across budgets, 500 paired streams. Gap to Oracle (%)
+in parentheses.
+B Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+1,000 45.5 50.8 (11.8%) 51.2 (12.5%) 53.4 (17.3%) 50.3 (10.6%) 53.7 (18.0%) 52.5 (15.4%) 50.8 (11.6%)
+2,000 22.9 24.5 (7.3%) 25.8 (13.0%) 26.2 (14.5%) 25.2 (10.2%) 25.3 (10.5%) 25.4 (11.2%) 25.5 (11.6%)
+3,000 15.2 16.0 (5.2%) 17.1 (12.6%) 16.9 (11.3%) 16.7 (9.6%) 16.2 (6.2%) 16.4 (7.9%) 17.1 (12.7%)
+4,000 11.4 11.9 (3.8%) 12.8 (12.0%) 12.5 (9.0%) 12.4 (8.9%) 12.0 (5.3%) 12.0 (5.1%) 12.8 (12.2%)
+Notes: Human-only methods report sample means; the other methods report learned-coefficient PPI++ estimates.
+StratPPI (α = 0.5) is run separately at each budget; the other methods are evaluated along runs to B = 4,000. Bold
+marks the lowest non-Oracle realized MSE in each row. Monte Carlo standard errors of the means are at most 0.5 in
+the displayed units. The expected-MSE counterpart is in Table EC.4.
+500 1000 1500 2000 2500 3000 3500 4000
+Human-label budget B
+1
+2
+3
+5
+10
+20
+Expected MSE gap
+to Oracle (%, log scale)
+(a)
+500 1000 1500 2000 2500 3000 3500 4000
+Human-label budget B
+3
+5
+10
+20
+Realized MSE gap
+to Oracle (%, log scale)
+(b)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Figure 7 Twin budget comparison (68 questions, 500 replications). (a) Expected-MSE and (b) realized-MSE
+gap to the Oracle (%), on logarithmic axes, with paired 95% Monte Carlo bands. StratPPI is run
+separately at each budget.
+Figure 8 shows how many labels each method needs to match the mean realized error of Tradi-
+tional at each displayed budget; with Uniform as the target, which isolates the allocation, TRD-
+UCB needs 2.5% to 4.5% fewer labels from 2,000 labels on (Appendix EC.4.2.1). At the Traditional
+budgets 1,000, 2,000, 3,000, and 4,000, TRD-UCB needs 0.8%, 4.4%, 6.7%, and 6.9% fewer labels
+Preprint
+27
+for the same mean error. The Oracle saves 10.2–11.6%. At B = 2,000, TRD-UCB’s realized error
+exceeds its allocation objective by 8%, versus 2.6% for Uniform. The excess comes mainly from
+the 25 binary questions: when such a question’s running mean drifts toward 0 or 1, its variance
+estimate falls and TRD-UCB acquires fewer further labels while its estimate is still inaccurate.
+This excess shrinks as labels accumulate, from 9.9% at B = 1,000 to 5.3% at B = 4,000, which
+is why Uniform has lower realized error at small budgets; a diagnostic that redraws labels at the
+same counts removes most of it (Table EC.12). A larger exploration multiplier or a shrunk vari-
+ance estimate in the index reduces the excess (Appendix EC.4.4.2). With a moderated t interval,
+nominal 95% coverage is 92.4% to 94.8% for every AI-augmented policy at budgets from 1,000 to
+8,000; Appendix EC.4.5 reports coverage by terminal count.
+1000 1500 2000 2500 3000 3500 4000
+Budget Traditional (human-only) needs
+-4
+-2
+0
+2
+4
+6
+8
+10
+12
+Budget saved (%) relative to
+Traditional (human-only)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure 8 Twin labels saved at equal mean realized MSE relative to Traditional (human-only), 500 replications.
+A method’s required budget is the earliest budget from which its mean realized MSE stays at or below
+the target through B = 5,000, interpolated linearly; targets below B = 1,000 are omitted.
+5.3. Weight and Cost Sensitivity
+Operational priorities and acquisition costs need not be equal. Table 4 changes the spread of
+constructed question weights or costs at the main budget B = 2,000, holding the empirical human–
+AI pool fixed. The inputs follow wq = 1 + azq or cq = max{1 + azq , 10−3} on their respective panels;
+they are decision scenarios, not measured monetary prices, because observed priorities and prices
+are not available for this pool. In practice a weight can reflect the decision value of accuracy for a
+question, such as the revenue or risk exposure of the decision it informs, and a cost the price of one
+human label, such as respondent incentives or expert time. TRD-UCB has the lowest non-Oracle
+Preprint
+28
+expected allocation objective in the displayed weight and cost rows (Table EC.5). It also has the
+lowest realized MSE among the implementable policies in every weight and cost scenario of Table 4.
+Its realized error is 3.2% to 15.4% below that of Uniform for weight spreads a from 0.25 to 1, and
+1.8% to 8.0% below for the same cost spreads. Appendices EC.5.1.2, EC.5.2.1, and EC.5.3 add
+three checks: weights, costs, and difficulty that move together; shifts in the respondent mix; and two
+disjoint task halves. TRD-UCB has the smallest allocation-objective gap among the implementable
+policies in all of them, and its realized error is up to 40% below that of Uniform. Appendix EC.5.1.1
+repeats the joint scenarios in the Synthetic design.
+Table 4 Twin realized MSE (×10−2) under weight and cost heterogeneity, B = 2,000, 500 paired streams. Gap
+to Oracle (%) in parentheses.
+(a) Varying weights, cq = 1
+a Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+0.00 22.9 24.5 (7.3%) 25.8 (13.0%) 26.2 (14.5%) 25.2 (10.2%) 25.3 (10.5%) 25.4 (11.2%) 25.5 (11.6%)
+0.25 22.4 24.1 (7.4%) 25.6 (13.8%) 25.5 (13.8%) 24.9 (11.0%) 24.8 (10.5%) 24.8 (10.4%) 25.0 (11.6%)
+0.50 21.6 23.3 (7.7%) 25.3 (16.8%) 24.7 (14.2%) 24.6 (13.9%) 24.0 (11.1%) 24.1 (11.2%) 24.2 (11.9%)
+0.75 20.6 22.1 (7.7%) 25.0 (21.6%) 23.4 (14.0%) 24.4 (18.5%) 23.0 (11.7%) 22.8 (11.1%) 23.1 (12.3%)
+1.00 19.0 20.4 (7.2%) 24.7 (30.0%) 21.6 (13.6%) 24.1 (26.7%) 21.5 (13.1%) 20.9 (10.1%) 21.7 (13.9%)
+(b) Varying costs, wq = 1
+a Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+0.00 22.9 24.5 (7.3%) 25.8 (13.0%) 26.2 (14.5%) 25.2 (10.2%) 25.3 (10.5%) 25.4 (11.2%) 25.5 (11.6%)
+0.25 23.1 24.8 (7.4%) 25.9 (12.2%) 26.4 (14.2%) 25.3 (9.4%) 25.5 (10.5%) 25.6 (10.7%) 25.7 (11.1%)
+0.50 23.0 24.8 (7.7%) 26.0 (12.9%) 26.2 (13.9%) 25.3 (10.2%) 25.4 (10.3%) 25.4 (10.6%) 25.6 (11.5%)
+0.75 22.7 24.4 (7.5%) 26.1 (15.1%) 25.9 (14.3%) 25.4 (12.2%) 25.0 (10.1%) 25.2 (11.1%) 25.0 (10.1%)
+1.00 21.7 23.5 (8.3%) 26.2 (20.8%) 24.9 (14.5%) 25.6 (17.8%) 23.9 (10.1%) 24.1 (11.1%) 23.8 (9.7%)
+Notes: wq = 1 + azq or cq = max{1 + azq , 10−3}, with zq fixed across a within each panel. At a = 0, both panels
+repeat the B = 2,000 row of Table 3. Weights are not renormalized. Bold marks the lowest non-Oracle realized MSE
+in each row. Strategy settings match Table 3.
+5.4. Effect of Difficulty Heterogeneity
+Table 5 redistributes the empirical rectification difficulties while holding their mean fixed; h = 1
+is the empirical pool, and the other values of h are constructed. Writing ¯A = Q−1 ∑ q Aq and
+¯ℓ = Q−1 ∑ q log Aq , the transformed difficulties are
+A(h) q = ¯A exp{h(log Aq − ¯ℓ)} Q−1 ∑ j exp{h(log Aj − ¯ℓ)} .
+Thus A(0) q = ¯A and A(1) q = Aq . Writing Sq = Y LLM q , each available pair is transformed as
+Y (h) q = λ∗ q Sq +
+√
+A(h) q /Aq (Yq − λ∗ q Sq ), S(h) q = Sq .
+Preprint
+29
+The target means are recomputed from the transformed pairs; λ∗ q remains optimal over [0, 1], and
+the difficulty becomes A(h) q . Table 5 reports realized-error gaps; allocation-objective gaps and the
+additional setting h = 0.25 are reported in Appendix EC.4.2.2. At h = 1.5 and 2, TRD-UCB’s
+allocation-objective gaps are 3.6% and 6.3%, compared with 23% and 40% for Uniform; StratPPI
+and TRD-TS are within 1.5 percentage points of TRD-UCB. At h = 2, difficulties span a factor of
+about 100, and the additive exploration term γ ln(b + 1)/(nq − 1) remains larger than the small-
+est difficulties, leaving the ten easiest questions with 19 labels each on average, versus 10 under
+the Oracle. TRD-UCB has the lowest realized MSE among the implementable policies for h ≥ 1,
+improving on Uniform by 18.4% at h = 2. For h ≤ 0.5, Uniform has the lowest realized MSE, and
+the Oracle’s realized error is within 3% of Uniform’s.
+Table 5 Twin realized-MSE gaps to Oracle (×10−2) under varying Aq heterogeneity, B = 2,000, 500 paired
+streams. Mean Aq is held constant.
+h Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+0.00 25.1 1.22 (4.9%) 0.66 (2.6%) 2.50 (10.0%) 0.04 (0.2%) 2.74 (10.9%) 1.93 (7.7%) 2.35 (9.4%)
+0.50 24.4 1.35 (5.5%) 1.33 (5.4%) 2.89 (11.8%) 0.70 (2.9%) 2.49 (10.2%) 2.23 (9.1%) 2.61 (10.7%)
+1.00 22.9 1.66 (7.3%) 2.97 (13.0%) 3.32 (14.5%) 2.33 (10.2%) 2.41 (10.5%) 2.55 (11.2%) 2.64 (11.6%)
+1.50 20.6 2.12 (10.3%) 5.30 (25.8%) 3.63 (17.7%) 4.63 (22.5%) 2.27 (11.0%) 2.73 (13.3%) 2.67 (13.0%)
+2.00 18.1 2.47 (13.6%) 7.80 (43.1%) 3.98 (22.0%) 7.09 (39.2%) 2.49 (13.7%) 2.84 (15.7%) 2.84 (15.7%)
+Notes: The Oracle column gives the Oracle’s realized MSE; the other columns give each method’s realized MSE
+minus the Oracle’s, with the relative gap in parentheses. h = 0 makes all Aq equal; h = 1 is the empirical Twin
+difficulty and repeats the B = 2,000 row of Table 3. Bold marks the lowest non-Oracle gap in each row. Strategy
+settings match Table 3.
+6. Conclusion
+We model AI-enabled analytics as an online human-validation allocation problem. Within the
+Tuned Rectification-Difficulty (TRD) framework, the correction coefficients and rectification diffi-
+culties are learned jointly from acquired human–AI pairs, so that each label informs both estimation
+and subsequent allocation. The framework also extends to general M -estimation targets, subject to
+their loss definitions, and q can be any unit, such as a stratum or segment, whose uncertainty falls
+at rate Aq /nq . The cost-adjusted Neyman objective identifies where a label has greater expected
+estimation value, and the confidence-radius version of our TRD-UCB policy has vanishing allo-
+cation regret under its assumptions. In the synthetic design the practical TRD-UCB policy cuts
+realized error by about one quarter relative to uniform allocation with the same AI-augmented
+estimate and by about half relative to the traditional human-only practice, at 2,000 labels. On the
+real digital-twin survey, it attains the lowest allocation objective among the implementable policies
+at every evaluated budget, closing most of the gap between uniform allocation and the Oracle. It
+Preprint
+30
+matches the estimation error of uniform allocation and the traditional human-only practice with
+up to 4.5% and 6.9% fewer human labels, respectively. In constructed scenarios where differences in
+importance, cost, and difficulty make the optimal allocation more uneven, its realized error is lower
+than that of uniform allocation by up to 18% when one of them varies and by up to 40% when
+they vary together. At small budgets, realized gains on bounded survey items are smaller than the
+allocation objective suggests, because the same acquired labels both guide later acquisitions and
+enter the estimates; the shortfall shrinks as labels accumulate. A larger exploration multiplier or a
+shrunk variance estimate reduces the shortfall (Appendix EC.4.4.2).
+The potential allocation gain depends on the optimal shares implied jointly by rectification
+difficulties, importance weights, and label costs: when the known difficulties, weights, and costs
+imply uniform optimal shares, adaptive learning has little allocation benefit to recover. The policy
+starts afresh within each target task collection and learns from the labels acquired there; it does
+not require a pretrained allocation predictor. The present empirical results concern fixed pools,
+so performance under external population or model shift remains to be evaluated. The general
+M -estimation confidence analysis and fully justified adaptive confidence intervals also remain open.
+More broadly, the operational value of AI depends not only on model accuracy but also on how
+human oversight is allocated. Future directions include decision-specific losses, batched acquisitions,
+and adaptation to response distributions, populations, and predictors that change while labels are
+being collected.
+Acknowledgments
+The authors contributed equally to this work.
+References
+Agrawal, Shipra, Nikhil Devanur. 2016. Linear contextual bandits with knapsacks. Advances in Neural
+Information Processing Systems, 29.
+Angelopoulos, Anastasios N, Stephen Bates, Clara Fannjiang, Michael I Jordan, Tijana Zrnic. 2023a.
+Prediction-powered inference. Science, 382 (6671), 669-674.
+Angelopoulos, Anastasios N, John C Duchi, Tijana Zrnic. 2023b. PPI++: Efficient prediction-powered
+inference. arXiv preprint arXiv:2311.01453.
+Angelopoulos, Anastasios N., Jacob Eisenstein, Jonathan Berant, Alekh Agarwal, Adam Fisch. 2025. Cost-
+optimal active AI model evaluation. arXiv preprint arXiv:2506.07949 , doi:10.48550/arXiv.2506.07949.
+Argyle, Lisa P, Ethan C Busby, Nancy Fulda, Joshua R Gubler, Christopher Rytting, David Wingate. 2023.
+Out of one, many: Using language models to simulate human samples. Political Analysis, 31 (3),
+337-351.
+Preprint
+31
+Auer, Peter, Nicol`o Cesa-Bianchi, Paul Fischer. 2002. Finite-time analysis of the multiarmed bandit problem.
+Machine Learning, 47 (2-3), 235-256.
+Aznag, Abdellah, Rachel Cummings, Adam N. Elmachtoub. 2023. An active learning framework for multi-
+group mean estimation. Advances in Neural Information Processing Systems, vol. 36. 32602-32635.
+Badanidiyuru, Ashwinkumar, Robert Kleinberg, Aleksandrs Slivkins. 2018. Bandits with knapsacks. Journal
+of the ACM (JACM), 65 (3), 1-55.
+Brand, James, Ayelet Israeli, Donald Ngwe. 2023. Using LLMs for market research. Harvard Business School
+Working Paper No. 23-062.
+Broska, David, Michael Howes, Austin van Loon. 2025. The mixed subjects design: Treating large language
+models as potentially informative observations. Sociological Methods & Research, 54 (3), 1074-1109.
+Brucks, Melanie, Olivier Toubia. 2025. Prompt architecture induces methodological artifacts in large language
+models. PLOS ONE , 20 (4), e0319159.
+Carpentier, Alexandra, R´emi Munos, Andr´as Antos. 2015. Adaptive strategy for stratified Monte Carlo
+sampling. Journal of Machine Learning Research, 16 (69), 2231-2271.
+DiSorbo, Matthew DosSantos, Kris Johnson Ferreira, Maya Balakrishnan, Jordan Tong. 2025. Warnings and
+endorsements: Improving human-AI collaboration in the presence of outliers. Manufacturing & Service
+Operations Management, 27 (6), 1814-1831.
+Dominguez-Olmedo, Ricardo, Moritz Hardt, Celestine Mendler-D¨unner. 2024. Questioning the survey
+responses of large language models. Advances in Neural Information Processing Systems, vol. 37.
+45850-45878.
+Fisch, Adam, Joshua Maynez, R. Alex Hofer, Bhuwan Dhingra, Amir Globerson, William W. Cohen. 2024.
+Stratified prediction-powered inference for effective hybrid evaluation of language models. Advances in
+Neural Information Processing Systems, vol. 37. 111489-111514. doi:10.52202/079017-3541.
+F¨ugener, Andreas, Dominik D Walzner, Alok Gupta. 2026. Roles of artificial intelligence in collaboration with
+humans: Automation, augmentation, and the future of work. Management Science, 72 (1), 538-557.
+Ge, Haosen, Hamsa Bastani, Osbert Bastani. 2023. Rethinking algorithmic fairness for human-AI collabo-
+ration. arXiv preprint arXiv:2310.03647.
+Gui, George, Seungwoo Kim. 2025. Leveraging LLMs to improve experimental design: A generative stratifi-
+cation approach. arXiv preprint arXiv:2509.25709.
+Huang, Chengpiao, Yuhang Wu, Kaizheng Wang. 2025. How many human survey respondents is a large
+language model worth? An uncertainty quantification perspective. arXiv preprint arXiv:2502.17773.
+Ji, Wenlong, Lihua Lei, Tijana Zrnic. 2025. Predictions as surrogates: Revisiting surrogate outcomes in the
+age of AI. arXiv preprint arXiv:2501.09731.
+Krsteski, Stefan, Giuseppe Russo, Serina Chang, Robert West, Kristina Gligori´c. 2025. Valid survey simu-
+lations with limited human data. arXiv preprint arXiv:2510.11408.
+Preprint
+32
+Lattimore, Tor, Csaba Szepesv´ari. 2020. Bandit Algorithms. Cambridge University Press.
+Li, Guokai, Alys Liang, Mo Liu, Murray Lei, Stefanus Jasin, Fenghua Yang, Preet Baxi. 2026. Asymptotically
+optimal sequential testing with heterogeneous LLMs. arXiv preprint arXiv:2604.01086.
+Li, Peiyao, Noah Castelo, Zsolt Katona, Miklos Sarvary. 2024. Frontiers: Determining the validity of large
+language models for automated perceptual analysis. Marketing Science, 43 (2), 254-266.
+Maurer, Andreas, Massimiliano Pontil. 2009. Empirical Bernstein bounds and sample variance penalization.
+Proceedings of the 22nd Annual Conference on Learning Theory (COLT). 115-124.
+Morikawa, Kosuke, Mst Moushumi Pervin, Jae Kwang Kim. 2026. TS-Neyman: Posterior sampling for
+adaptive stratified estimation. arXiv preprint arXiv:2606.08418 , doi:10.48550/arXiv.2606.08418.
+Motoki, Fabio, Valdemar Pinho Neto, Victor Rodrigues. 2024. More human than human: Measuring Chat-
+GPT political bias. Public Choice, 198 (1-2), 3-23.
+Mozer, Reagan. 2026. PPI is the difference estimator: Recognizing the survey sampling roots of prediction-
+powered inference. arXiv preprint arXiv:2603.19160.
+Neyman, Jerzy. 1934. On the two different aspects of the representative method. Journal of the Royal
+Statistical Society, 97 (4), 558-625.
+Peng, Tianyi, George Gui, Daniel J Merlau, Grace Jiarui Fan, Malek Ben Sliman, Melanie Brucks, Eric J
+Johnson, Vicki Morwitz, et al. 2025. A mega-study of digital twins reveals strengths, weaknesses and
+opportunities for further improvement. arXiv preprint arXiv:2509.19088.
+Poulidis, Stefanos, Haosen Ge, Hamsa Bastani, Osbert Bastani. 2025. Action vs. attention signals for human-
+AI collaboration: Evidence from chess. The Wharton School Research Paper.
+Raghunathan, Trivellore E, James E Grizzle. 1995. A split questionnaire survey design. Journal of the
+American Statistical Association, 90 (429), 54-63.
+Simchi-Levi, David, Chonghuan Wang. 2025. Multi-armed bandit experimental design: Online decision-
+making and adaptive inference. Management Science, 71 (6), 4828-4846.
+Smyth, Gordon K. 2004. Linear models and empirical Bayes methods for assessing differential expression in
+microarray experiments. Statistical Applications in Genetics and Molecular Biology, 3 (1), Article 3.
+Toubia, Olivier, George Z Gui, Tianyi Peng, Daniel J Merlau, Ang Li, Haozhe Chen. 2025. Database report:
+Twin-2K-500: A data set for building digital twins of over 2,000 people based on their answers to over
+500 questions. Marketing Science, 44 (6), 1446-1455.
+Toubia, Olivier, Duncan I Simester, John R Hauser, Ely Dahan. 2003. Fast polyhedral adaptive conjoint
+estimation. Marketing Science, 22 (3), 273-303.
+Vafa, Keyon, Susan Athey, David M Blei. 2025. Estimating wage disparities using foundation models.
+Proceedings of the National Academy of Sciences, 122 (22), e2427298122.
+Preprint
+33
+Wang, Mengxin, Dennis J Zhang, Heng Zhang. 2024. Large language models for market research: A data-
+augmentation approach. arXiv preprint arXiv:2412.19363.
+Ye, Zikun, Hema Yoganarasimhan. 2026. Rectification difficulty and optimal sample allocation in LLM-
+augmented surveys. arXiv preprint arXiv:2604.17267.
+Ye, Zikun, Hema Yoganarasimhan, Yufeng Zheng. 2025a. LOLA: LLM-assisted online learning algorithm for
+content experiments. Marketing Science, 44 (5), 995-1016.
+Ye, Zikun, Jinglong Zhao, Lei Wang. 2025b. Fine-tune, then rectify. arXiv preprint arXiv:2511.19486.
+Yin, Qichuan Ethan, Linwei Xin. 2025. Synthetic but not infinite: How much LLM-generated data to use in
+market research. Available at SSRN 6078686.
+Ziems, Caleb, William Held, Omar Shaikh, Jiaao Chen, Zhehao Zhang, Diyi Yang. 2024. Can large language
+models transform computational social science? Computational Linguistics, 50 (1), 237-291.
+Zrnic, Tijana, Emmanuel J. Cand`es. 2024. Cross-prediction-powered inference. Proceedings of the National
+Academy of Sciences, 121 (15), e2322083121.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec1
+Supplementary Appendix: Allocating Human
+Oversight in AI-Enabled Analytics
+EC.1. Extension to General M -Estimation
+This appendix provides the formal details for the M -estimation extension summarized in Sec-
+tion 2.4. The main text focuses on population means (θ∗ q = E[Yq ]), but many applications target
+richer estimands such as category choice probabilities, regression coefficients, conjoint/choice part-
+worths, risk- or fraud-score coefficients, and AI-output calibration. Here we show that the Aq /nq
+variance structure, and with it the oracle allocation rule, carries over to any estimand defined
+through an M -estimation problem once the multi-dimensional asymptotic covariance is reduced to
+a scalar difficulty index; the regret guarantee of Theorem 1 does not extend to this case. We fix a
+question q and suppress subscripts throughout, writing P, θ∗, d, n, etc.
+EC.1.1. Setup and examples
+Consider a convex, twice-differentiable loss ℓ(X, Y ; θ) whose population risk has a unique min-
+imizer θ∗ = arg minθ∈Rd E[ℓ(X, Y ; θ)], with score function ψ(X, Y ; θ) := ∇θ ℓ(X, Y ; θ) satisfying
+E[ψ(X, Y ; θ∗)] = 0. Let H := E[∇θ ψ(X, Y ; θ∗)] denote the nonsingular population Hessian.
+This setup covers four common cases. (i) Mean estimation: d = 1, ℓ = 1 2 (Y − θ)2, recovering θ∗ =
+E[Y ]. (ii) Categorical responses: for Y ∈ {1, . . . , J }, the loss ℓ = ∑ k 1 2 (1{Y =k} − θk)2 yields category
+probabilities θ∗ k = Pr(Y =k). (iii) Linear regression: ℓ = 1 2 (Y − X ⊤θ)2 gives θ∗ = E[XX ⊤]−1E[XY ].
+(iv) Multinomial logit : the MNL negative log-likelihood ℓ = log(∑ k eX⊤ k θ ) − ∑ k(X ⊤ k θ)1{Y =k}
+yields conjoint partworths.
+EC.1.2. PPI++ M -estimator and variance structure
+Given an LLM predictor f (X), define the surrogate score ψLLM(X; θ) := ψ(X, f (X); θ). For tuning
+parameter λ ∈ [0, 1], the PPI++ M -estimator solves
+0 = 1 n
+n∑
+i=1
+ψ(Xi, Yi; θ) + λ
+(
+E[ψLLM(X; θ)] − 1 n
+n∑
+i=1
+ψLLM(Xi; θ)
+)
+, (EC.1)
+where the expectation is approximated from a large synthetic pool. The surrogate terms cancel in
+expectation at θ∗. For fixed λ, a consistent root has the usual asymptotic interpretation under reg-
+ularity and nonadaptive sampling; cancellation alone does not validate adaptive plug-in inference.
+In the synthetic-data-rich regime, linearizing Eq. (EC.1) around θ∗ yields √n( ˆθ(λ) − θ∗) d −→
+N (0, Σ(λ)), where the sandwich covariance is
+Σ(λ) = H −1V ∆(λ)H −⊤, V ∆(λ) := Var ( ψ(X, Y ; θ∗) − λ ψLLM(X; θ∗) ) .
+Supplementary Appendix
+ec2 Allocating Human Oversight in AI-Enabled Analytics
+As in the scalar case, Var( ˆθ(λ)) ≈ Σ(λ)/n: the labeled sample size n enters only through a 1/n
+prefactor.
+For the GLM-type losses considered here, write ℓ(X, Y ; θ) = ϕ(X; θ) − Y t(X; θ), where ϕ is
+convex and t is linear in θ (with the analogous vector form for multinomial outcomes). The corrected
+empirical objective has the form
+LPP λ (θ) = (1 − λ)ϕn(θ) + λϕN (θ) + a term linear in θ.
+Thus λ ∈ [0, 1] ensures convexity in θ and supports the computational extension to these convex
+M -estimation problems (Angelopoulos et al. 2023b). Convexity of an arbitrary original loss alone
+would not suffice, because the PPI objective contains a subtracted surrogate loss. For squared-loss
+mean estimation, the quadratic curvature is independent of λ, so this convexity argument imposes
+no truncation. Convexity alone also does not establish a general adaptive-inference or allocation-
+regret guarantee. This convexity argument is separate from the choice of coefficient class for scalar
+means; the extension of the scalar-mean analysis to [0, ¯λ] in Appendix EC.2.4 does not imply that
+a general corrected M -estimation objective stays convex for λ > 1.
+EC.1.3. Scalar difficulty index for allocation
+The allocation framework requires a scalar difficulty per question. Two standard design criteria
+reduce Σ(λ) to a scalar while preserving the 1/n structure. The A-optimal (trace) criterion defines
+A(A)(λ) := tr(Ω Σ(λ)) for a weight matrix Ω = L⊤L ⪰ 0 reflecting which linear functions of θ mat-
+ter most. The D-optimal (determinant) criterion defines A(D)(λ) := det(Σ(λ))1/d, which scales with
+the chosen parameter coordinates; cross-task comparisons require a common scale or corresponding
+loss weights. For J category probabilities, which sum to one, the covariance in all J coordinates is
+singular; the D-criterion is evaluated on J − 1 free coordinates, with d = J − 1 in the determinant
+root. For PPI++, each question uses λ∗ q ∈ arg minλ∈[0,1] Aq (λ) under the chosen scalarization, and
+we write Aq := Aq (λ∗ q ). Under either criterion, the per-question objective takes the form A(λ∗ q )/n,
+so the same TRD-UCB allocation algorithm applies after replacing the scalar rectification diffi-
+culty with the chosen scalarization. A full finite-sample regret guarantee for general M -estimators
+would additionally require concentration bounds for the plug-in sandwich-covariance estimate; the
+main theorem (Section 3) states the guarantee for scalar means, and the design illustration in
+Appendix EC.1.4 below explains the broader allocation structure. We leave the general regret
+analysis to future work.
+EC.1.4. Allocation illustration: choice-share estimation in a multinomial logit model
+We illustrate the M -estimation extension in a choice-model setting. Conjoint and choice models
+inform product design, assortment, pricing, and launch decisions; the human input is a costly
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec3
+observed choice, the AI prediction is a low-cost predicted choice probability vector, and the esti-
+mand is a vector of choice shares, case (ii) above, rather than a scalar mean.
+We use a synthetic multinomial logit (MNL) design with Q = 50 choice tasks, each with J =
+3 alternatives described by d = 2 attributes. For task q, the attribute matrix Xq ∈ RJ×d is a
+randomly rotated balanced design. Respondent i has partworths βq,i = bq + Γq zi + ηi, with observed
+respondent features zi ∼ N (0, Id), idiosyncratic taste ηi ∼ N (0, 0.12Id), a scalar loading Γq ∼
+Uniform(5, 10), and a mean partworth bq with uniformly random direction and log-uniform norm on
+[0.5, 2]. The human choice Yq,i ∈ {0, 1}J is the one-hot outcome of MNL(Xq βq,i). The AI observes zi
+and predicts the choice probabilities Sq,i = softmax{Xq (bq + δq + ζq Γq zi)}, where ζq ∼ Uniform(0, 1)
+is the fraction of respondent heterogeneity the AI captures and δq ∼ N (0, 0.22Id) is a task-level
+bias. Tasks therefore differ mainly in AI reliability rather than in outcome variance.
+The estimand is the share vector θq = E[Yq ], for which Hq = IJ . With the one-hot indicator
+replaced by Sq in the loss of case (ii), the AI score is θ − Sq , so PPI++ corrects all J coordinates
+with one coefficient, ˆθq = ¯Yq + ˆλq (µS,q − ¯Sq ), where µS,q = E[Sq ] comes from the AI pool and ˆλq
+minimizes the trace of the empirical residual covariance over [0, 1]. Under the trace criterion the
+difficulty is Aq = minλ∈[0,1] tr Var(Yq − λSq ), computed from 200,000 simulated respondents per
+task, and the policies use the same trace of the sample residual covariance as ˆAq . The resulting Aq
+range from 0.075 to 0.657 (coefficient of variation 0.73), and every λ∗ q lies within 0.001 of one. The
+ratio Aq /tr Var(Yq ) ranges from 0.11 to 0.99, whereas tr Var(Yq ) lies between 0.651 and 0.666.
+All policies follow the definitions of Section 4 with the constants of the main comparison: three
+initial labels per task, γ = 0.08 for TRD-UCB, ν0 = 2 for TRD-TS and TS-Neyman (human-only),
+c = 5 for TRD-ε-Greedy, and α = 0.5 for StratPPI. Because choice indicators are bounded, TRD-
+UCB uses ¯R = 2, as in the Twin. On this fixed task portfolio, the policies use B = 2,000 and 500
+independent replications, with all policies drawing the same observations for each task. Table EC.1
+evaluates each policy’s final counts in two ways. Panel A reports the allocation objective ∑ q Aq /nq
+for AI-augmented policies and ∑ q tr Var(Yq )/nq for the human-only policies, Traditional and TS-
+Neyman. The objective for Traditional is computed exactly because its final counts are fixed.
+Panel B keeps the final counts, draws 20 fresh label sets for each replication independently of the
+labels that guided the allocation, re-estimates the shares, and reports the mean of ∑ q ∥ ˆθq − θq ∥2,
+so it measures the estimation error attributable to the allocation itself.
+In Panel A of Table EC.1, TRD-UCB has a 1.7% gap to the Oracle, compared with 1.9% for
+TRD-TS, 3.1% for StratPPI, 3.8% for TRD-ε-Greedy, 11.6% for Uniform (AI-augmented), and
+about 280% for the two human-only policies. Panel B gives the same ordering, with gaps of 1.8% for
+TRD-UCB, 2.1% for TRD-TS, 3.3% for StratPPI, 4.5% for TRD-ε-Greedy, and 11.6% for Uniform
+(AI-augmented); for every policy, the two panels differ by at most 1 percentage point. Because
+Supplementary Appendix
+ec4 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.1 Allocation illustration for MNL choice-share estimation (Q = 50, B = 2,000, 500 paired replications).
+A: Allocation objective B: Fresh-label error
+Policy ×10−2 MC SE Gap (%) ×10−2 MC SE Gap (%)
+Feasible Oracle 21.832 0.000 – 21.897 0.032 –
+TRD-UCB 22.210 0.004 1.73 22.291 0.035 1.80
+TRD-TS 22.247 0.004 1.90 22.355 0.035 2.09
+StratPPI 22.511 0.006 3.11 22.626 0.036 3.33
+TRD-ε-Greedy 22.669 0.012 3.83 22.889 0.038 4.53
+Uniform (AI-augmented) 24.374 0.000 11.64 24.434 0.043 11.59
+TS-Neyman (human-only) 82.932 0.001 279.86 83.180 0.122 279.87
+Traditional (human-only) 82.866 0.000 279.56 82.896 0.113 278.58
+Notes: Panel A evaluates ∑ q Aq /nq for AI-augmented policies and ∑ q tr Var(Yq )/nq for human-only policies at
+their final counts. Panel B is the mean squared error of the share estimates, summed over tasks, recomputed from
+20 fresh label sets at the same counts. MC SEs are across the 500 replications and in the same units. Gaps are
+relative to the Feasible Oracle in the same panel, which allocates integer counts with the true difficulties after three
+initial labels per task. Traditional (human-only) is computed exactly in Panel A. Bold marks the lowest non-Oracle
+value in each panel.
+the difficulty differences come from AI reliability, which tr Var(Yq ) does not reveal, approaching
+the oracle requires learning the residual variances. The scalarized difficulty preserves the oracle
+allocation form; finite-sample guarantees for general M -estimators require separate analysis.
+EC.2. Proof of Theorem 1
+Throughout this proof, write Aq := Aq (λ∗ q ) = Var(Yq − λ∗ q Y LLM q ), Λ := ∑ j √ wj Aj cj , and βq := √
+wq Aq /cq /Λ.
+EC.2.1. Step I: PPI++ Good Event and Optimism
+For a deterministic count s ≥ 2, let ˜λq,s and ˜σq,s(λ) be the fitted coefficient and sample residual
+standard deviation computed from the first s paired observations of question q. Write
+σq (λ) :=
+√
+Var(Yq − λY LLM q ), ~Aq,s(˜λq,s) := ˜σq,s(˜λq,s)2.
+The algorithm’s statistics satisfy ˆλq,t = ˜λq,nq,t and ˆAq,t(ˆλq,t) = ~Aq,nq,t (˜λq,nq,t ). The sample variance
+uses denominator s − 1; the covariance-to-variance ratio is unchanged if both moments use denom-
+inator s.
+Fix δ0 ∈ (0, 1). For integers t ≥ 2 and 2 ≤ s ≤ t, define ηt := δ0/[Q(t + 1)4] and
+r(t, s) := R
+√
+2 ln
+(
+2Q(t + 1)5/δ0
+)
+s − 1 +
+√
+2 RY LLM
+t , ρ++ q,t := r(t, nq,t). (EC.2)
+Let
+Gt :=
+Q⋂
+q=1
+t⋂
+s=2
+{
+sup
+λ∈[0,1]
+|˜σq,s(λ) − σq (λ)| ≤ r(t, s)
+}
+. (EC.3)
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec5
+Lemma EC.1. Under Assumption 1, for every deterministic integer t ≥ 2,
+P(Gc t ) ≤ δ0 (t + 1)3 .
+On Gt, for every q and 2 ≤ s ≤ t,
+⏐⏐⏐⏐ √ ~Aq,s(˜λq,s) − √ Aq ⏐⏐⏐⏐ ≤ r(t, s).
+Consequently, for every deterministic integer m ≥ 2,
+P
+( ⋃
+t≥m
+Gc t
+)
+≤ δ0
+2m2 . (EC.4)
+The proof uses uniform concentration of residual standard deviations and exact minimization of
+the empirical and population variances over the same interval.
+EC.2.1.1. Auxiliary Lemmas
+Lemma EC.2 (Uniform concentration). Under Assumption 1, fix q and integers t ≥ s ≥ 2.
+Define
+σq (λ) :=
+√
+Var(Yq − λY LLM q ), ˜σq,s(λ) :=
+√
+~Vars(Yq − λY LLM q ),
+where ~Vars is computed from the first s i.i.d. pairs for question q. Let N := t + 1 and Lt :=
+{0, 1/t, . . . , 1}. Then for any δ ∈ (0, 1), with probability at least 1 − δ,
+sup
+λ∈[0,1]
+|σq (λ) − ˜σq,s(λ)| ≤ R
+√
+2 ln
+(
+2N/δ
+)
+s − 1 +
+√
+2 RY LLM
+t . (EC.5)
+Proof of Lemma EC.2. For each fixed λ ∈ Lt, the random variable Yq − λY LLM q has range at
+most R. Applying the square-root variance bounds of Maurer and Pontil (2009, Theorem 10) (the
+unbiased sample variance has expectation σq (λ)2) to the first s i.i.d. pairs with failure probability
+δ/(2N ) in each tail gives
+P
+(
+|σq (λ) − ˜σq,s(λ)| > R
+√
+2 ln(2N/δ)
+s − 1
+)
+≤ δ N .
+Union bounding over λ ∈ Lt yields, with probability at least 1 − δ,
+sup
+λ∈Lt
+|σq (λ) − ˜σq,s(λ)| ≤ R
+√
+2 ln(2N/δ)
+s − 1 . (EC.6)
+For any λ, λ′ ∈ [0, 1],
+|σq (λ) − σq (λ′)| ≤ √ Var((λ − λ′)Y LLM q ) = |λ − λ′| √ Var(Y LLM q ) ≤ |λ − λ′| RY LLM
+2 ,
+Supplementary Appendix
+ec6 Allocating Human Oversight in AI-Enabled Analytics
+and similarly, for the sample standard deviation,
+|˜σq,s(λ) − ˜σq,s(λ′)| =
+⏐⏐⏐⏐ √ ~Vars(Yq − λY LLM q ) − √ ~Vars(Yq − λ′Y LLM q ) ⏐⏐⏐⏐
+≤
+√
+~Vars((λ − λ′)Y LLM q ) = |λ − λ′|
+√
+~Vars(Y LLM q )
+≤ |λ − λ′| RY LLM √ 2 .
+The last inequality uses ~Vars(Y LLM q ) ≤ [s/(s − 1)]R2 Y LLM /4 ≤ R2 Y LLM /2. Now for any λ ∈ [0, 1], choose
+λ◦ ∈ Lt such that |λ − λ◦| ≤ 1/t. Then on the event Eq. (EC.6),
+|σq (λ) − ˜σq,s(λ)| ≤ |σq (λ) − σq (λ◦)| + |σq (λ◦) − ˜σq,s(λ◦)| + |˜σq,s(λ◦) − ˜σq,s(λ)|
+≤ R
+√
+2 ln(2N/δ)
+s − 1 +
+( RY LLM
+2 + RY LLM √ 2 ) 1 t .
+Since 1 2 + 1√ 2 ≤ √ 2, we obtain Eq. (EC.5) with probability at least 1 − δ. □
+EC.2.1.2. Proof of Lemma EC.1.
+Proof. Let vq,s, aq,s, and bq,s denote the sample human variance, covariance, and predictor
+variance, all with denominator s − 1. Then
+˜σq,s(λ)2 = vq,s − 2λaq,s + λ2bq,s.
+If bq,s > 0, this quadratic is minimized over [0, 1] by Π[0,1](aq,s/bq,s). If bq,s = 0, all sampled predic-
+tions are equal, so aq,s = 0 and the quadratic is constant; the convention ˜λq,s = 0 is a minimizer.
+The identical argument applies to the population moments, including zero predictor variance. Since
+the square root is increasing,
+√
+~Aq,s(˜λq,s) = min λ∈[0,1] ˜σq,s(λ), √ Aq = min λ∈[0,1] σq (λ).
+For any two continuous functions f, g on [0, 1], the inequalities g − ∥f − g∥∞ ≤ f ≤ g + ∥f − g∥∞
+imply
+| min f − min g| ≤ ∥f − g∥∞.
+Hence, deterministically,
+⏐⏐⏐⏐ √ ~Aq,s(˜λq,s) − √ Aq ⏐⏐⏐⏐ ≤ sup λ∈[0,1] |˜σq,s(λ) − σq (λ)|. (EC.7)
+For fixed t, q, s with 2 ≤ s ≤ t, apply Lemma EC.2 with grid size t and confidence ηt. Its radius
+equals r(t, s). A union bound over q and s yields
+P(Gc t ) ≤ Q(t − 1)ηt = δ0(t − 1) (t + 1)4 ≤ δ0 (t + 1)3 .
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec7
+Equation (EC.7) proves the stated bound on Gt. Finally,
+P
+( ⋃
+t≥m
+Gc t
+)
+≤ δ0
+∞∑
+t=m
+(t + 1)−3 ≤ δ0
+∫ ∞
+m
+x−3 dx = δ0
+2m2 .
+All these events are defined on deterministic prefixes of the paired streams. Because t = ∑ j nj,t
+counts all acquired labels and nq,t ≥ K ≥ 2, every current count satisfies 2 ≤ nq,t ≤ t. Thus, on Gt,
+substituting s = nq,t gives the desired bounds for the fitted statistics at the algorithm’s current
+counts. □
+EC.2.2. Step II: Bounding the Allocation Gap
+For the analysis, let
+ℓB := ln
+( 2Q(Tmax + 1)5
+δ0
+)
+, Cρ :=
+√
+2
+(
+R + RY LLM
+)
+.
+For 2 ≤ s ≤ t ≤ Tmax, Eq. (EC.2) gives
+r(t, s) ≤ Cρ
+√
+ℓB
+s − 1 . (EC.8)
+Indeed, the logarithm in r(t, s) is at most ℓB , and 1/t ≤
+√
+ℓB /(s − 1) since s ≤ t and ℓB ≥ 1. Every
+total count of the algorithm satisfies t ≤ Tmax, because each label costs at least cmin.
+We now show that the realized allocation tracks the oracle allocation. Let
+C0 := K
+Q∑
+j=1
+cj , DB := B − C0 − cmax.
+For all sufficiently large B, DB > 0. Since the algorithm stops with leftover budget RemB ∈ [0, cmax),
+Q∑
+j=1
+cj (nj,B − K) = B − C0 − RemB ≥ DB .
+Because ∑ j cj βj = 1, the pigeonhole principle implies that there exists a question qa such that
+nqa,B − K ≥ βqa DB .
+Let ta be the total count immediately before the last adaptive acquisition from qa, so nqa,ta =
+nqa,B − 1. This acquisition exists because DB > 0. Writing βmin := minq βq > 0, we have, on every
+sample path,
+ta ≥ nqa,ta ≥ K − 1 + βqa DB ≥ βminDB .
+Define mB := ⌊βminDB ⌋ and
+HB :=
+⋂
+t≥mB
+Gt.
+Supplementary Appendix
+ec8 Allocating Human Oversight in AI-Enabled Analytics
+For sufficiently large B, we have B ≥ 2(C0 + cmax) and βminDB ≥ 2, hence mB ≥ βminB/4. Equa-
+tion (EC.4) implies
+P(Hc B ) ≤ 8δ0 β2 minB2 . (EC.9)
+The pathwise bound ta ≥ mB therefore ensures Gta on HB . By Lemma EC.1, on this event every
+question satisfies
+√
+Aq ≤
+√
+ˆAq,ta (ˆλq,ta ) + ρ++ q,ta , √ AUCB q,ta ≤ √ Aq + 2ρ++ q,ta .
+Here and below AUCB q,ta abbreviates AUCB q,ta (ˆλq,ta ). The remaining comparisons are on HB .
+At time ta the remaining budget is at least cmax, so every question is affordable. For any question
+q, since nq,ta ≤ nq,B and qa is selected at time ta,
+wq Aq
+cq n2 q,B ≤ I ∗ q,ta ≤ I UCB q,ta ≤ I UCB qa,ta .
+Using the upper control of
+√
+AUCB and Eq. (EC.8),
+wq Aq
+cq n2 q,B ≤ wqa cqa (nqa,B − 1)2
+(
+√
+Aqa + 2Cρ
+√
+ℓB
+nqa,B − 2
+)2
+.
+Taking square roots and using nqa,B − 1 ≥ βqa DB and nqa,B − 2 ≥ βqa DB (because K ≥ 2) yields
+√
+wq Aq /cq
+nq,B
+≤ Λ DB + 2CρΛ√ℓB √ Aqa βqa D3/2 B ≤ Λ DB + 2CρΛ√ℓB √Aminβmin D3/2 B ,
+Rearranging gives
+nq,B ≥ DB βq
+1 +
+2Cρ
+√
+ℓB√
+AminβminDB
+.
+Using 1/(1 + x) ≥ 1 − x for x ≥ 0 and DB = B − C0 − cmax,
+nq,B ≥ n∗ q − ∆q,B ,
+where
+∆q,B := βq
+(
+C0 + cmax + 2Cρ
+√BℓB√Aminβmin ) . (EC.10)
+The upper deviation follows from the budget constraint:
+cq nq,B ≤ B −
+∑
+j̸=q
+cj nj,B ≤ cq n∗ q + ∑
+j̸=q
+cj ∆j,B .
+Therefore,
+|nq,B − n∗ q | ≤ Γq,B := max
+{
+∆q,B ,
+∑
+j̸=q
+cj
+cq
+∆j,B
+}
+. (EC.11)
+With fixed K, Eq. (EC.11) implies Γq,B = O(√BℓB ) for each fixed problem instance.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec9
+EC.2.3. Step III: Converting Allocation Gaps to Regret
+On HB , apply Taylor’s theorem to fq (n) = wq Aq /n around n∗ q = Bβq :
+fq (nq,B ) − fq (n∗ q ) = − wq Aq (n∗ q )2 (nq,B − n∗ q ) + wq Aq ξ3 q (nq,B − n∗ q )2,
+where ξq lies between nq,B and n∗ q . The first-order term telescopes by the oracle first-order condition,
+wq Aq
+(n∗ q )2 = Λ2 B2 cq .
+Hence
+−
+∑
+q
+wq Aq
+(n∗ q )2 (nq,B − n∗ q ) = Λ2 B2
+(
+B −
+∑
+q
+cq nq,B
+)
+≤ Λ2cmax
+B2 .
+With fixed δ0, ℓB = O(ln B) = o(B). Because Γq,B = O(√BℓB ) = o(B), for all sufficiently large B
+we have ξq ≥ n∗ q /2 = Bβq /2. Therefore the second-order term satisfies
+∑
+q
+wq Aq
+ξ3 q (nq,B − n∗ q )2 ≤ ∑ q 8wq Aq B3β3 q Γ2 q,B = O ( ℓB B2 ) .
+Combining the two terms, on HB the terminal objective gap is O(ℓB /B2).
+On Hc B , every question has at least K samples, so the objective gap is at most Vmax := ∑
+q wq Aq /K. Combining the two event bounds gives, for all sufficiently large B,
+R(B) ≤ Λ2cmax
+B2 + 8 B3 ∑ q wq Aq β3 q Γ2 q,B + 8δ0Vmax β2 minB2 . (EC.12)
+Since Γq,B = O(√BℓB ) and ℓB = O(ln B), this proves Theorem 1. Write ∆B := C0 + cmax +
+2Cρ
+√
+BℓB /(Aminβmin), so that ∆q,B = βq ∆B . All conditions above hold once B ≥ 2(C0 +
+cmax), βminB ≥ 4, and ∆B ≤ B minq cq βq /2; the last gives Γq,B ≤ βq B/2 for every q, since
+∑
+j̸=q (cj /cq )∆j,B ≤ ∆B /cq . Thus B0 may be taken as any budget beyond which these three inequal-
+ities hold. □
+EC.2.4. Finite Coefficient Intervals
+Fix a finite interval [a, b] with a < b, and define
+A[a,b] q := min λ∈[a,b] Var(Yq − λY LLM q ).
+Project the empirical covariance-to-predictor-variance ratio onto [a, b]; if the denominator is zero,
+use the fixed coefficient a. With Y ′ q := Yq − aY LLM q and S′ q := (b − a)Y LLM q , the coefficient u =
+(λ − a)/(b − a) lies in [0, 1] and
+Y ′ q − uS′ q = Yq − λY LLM q .
+Supplementary Appendix
+ec10 Allocating Human Oversight in AI-Enabled Analytics
+When the sample predictor variance is positive,
+Π[0,1]
+( ˆCov(Y ′ q , S′ q )
+ˆVar(S′ q )
+)
+=
+Π[a,b]
+(
+ˆCov(Yq , Y LLM q )/ˆVar(Y LLM q ) ) − a
+b − a .
+The zero-variance conventions give the same residuals as well. The transformed variables have
+range bounds R′ Y = RY + |a|RY LLM and R′ S = (b − a)RY LLM . Use these bounds in Eq. (EC.2).
+The preceding proof then gives O(ln B/B 2) allocation regret relative to the oracle formed from
+A[a,b] q , provided minq A[a,b] q > 0. In particular, [0, ¯λ] uses R′ Y = RY and R′ S = ¯λRY LLM . The interval
+is fixed as B increases; this result concerns scalar-mean allocation. A degenerate interval a = b
+fixes the coefficient (a = 1 gives PPI and a = 0 human-only sampling); the same proof applies
+with the grid reduced to {a}, the term
+√
+2RY LLM /t dropped, R replaced by RY + |a|RY LLM , and
+A[a,a] q = Var(Yq − aY LLM q ), provided minq A[a,a] q > 0. Appendix EC.5.4 compares the intervals [0, 1]
+and [0, 2] with an unrestricted fit on the Twin pool.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec11
+EC.3. Benchmark Details
+EC.3.1. TS-Neyman adaptation to learned residuals
+Morikawa et al. (2026) develop TS-Neyman for stratified mean estimation. Their posterior-sampling
+construction uses a working model for the raw within-stratum variance. With fixed prior hyperpa-
+rameters (ν0, s2 0) and nh observations in stratum h, the sampled variance can be written as
+~σ2 h = ν0s2 0 + (nh − 1)s2 h Xh , Xh ∼ χ2 ν0+nh−1.
+Their one-step allocation index is proportional to N 2 h ~σ2 h/{nh(nh + 1)}, where Nh is the stratum size.
+Their unequal-cost extension divides this index by the stratum cost; cost adjustment is therefore
+already supported by the original method.
+The benchmark used with the main comparison applies this sampling construction to the learned
+rectification difficulty and the marginal-efficiency objective of Section 3.1. At each decision, let
+ˆAq be the current sample residual variance after fitting ˆλq ∈ [0, 1], floored at 10−12, and let A =
+Q−1 ∑ q ˆAq . For each affordable question, draw
+~Aq = ν0A + (nq − 1) ˆAq
+max{Xq , 10−12} , Xq ∼ χ2 ν0+nq −1, (EC.13)
+and select the largest index
+I TS q = wq ~Aq cq n2 q . (EC.14)
+The cross-question scale A is recomputed at each step; the reported setting is ν0 = 2. In the
+main text this residual adaptation is labeled TRD-TS; TS-Neyman (human-only) applies the same
+draw to the sample variance of Y in place of ˆAq and reports the sample mean. As in the other
+implementations, ties select the first affordable question in the fixed order, and sampling stops
+when no further label is affordable. All policies pay for the same K = 3 initial labels per question.
+AI-augmented policies refit the final PPI++ estimate Y q + ˆλq (µS,q − Sq ) using all acquired labels,
+while human-only policies report the sample mean. Twin replays sample with replacement from
+the fixed empirical question pool.
+The changes from the original rule are substantive: the raw variance becomes an online fitted
+residual variance, the fixed prior scale becomes a current cross-question estimate, and the exact
+one-step denominator nq (nq + 1) becomes the n2 q marginal-efficiency index used by our other adap-
+tive policies. Thus TRD-TS is an adaptation of the posterior-sampling method, and the draw in
+Eq. (EC.13) is an algorithmic working distribution.
+Supplementary Appendix
+ec12 Allocating Human Oversight in AI-Enabled Analytics
+EC.3.2. StratPPI adaptation
+Stratified PPI (Fisch et al. 2024) first estimates how variable the rectified outcome is in each
+stratum and then allocates labels across strata by a Neyman rule. Its variance estimates come
+from autorater confidence available before labeling, which our data do not contain. Our StratPPI
+benchmark keeps this estimate-then-allocate structure and obtains the estimates from a uniform
+paid pilot instead.
+After the common initialization of K = 3 labels per question, the policy spends a fraction α
+of the remaining budget on the pilot, each time labeling the affordable question with the fewest
+labels. When the pilot ends, it fits ˆλq ∈ [0, 1] and the residual variance ˆAq of every question from
+the labels acquired so far and freezes the shares
+pq =
+√
+wq ˆAq /cq
+∑Q
+j=1
+√
+wj ˆAj /cj
+.
+Each later label goes to the affordable question with the largest deficit N pq − nq , where N is the
+current total number of labels. This is the deficit rule of the feasible Oracle with the pilot estimates
+in place of the true difficulties. The final estimator refits each coefficient using all acquired pairs.
+StratPPI therefore adapts to the data once, when the pilot ends, whereas TRD-UCB, TRD-TS,
+and TRD-ε-Greedy update the allocation after every label. A short pilot freezes the shares on noisy
+estimates; a long pilot leaves a smaller part of the budget for the adapted allocation. Because the
+pilot length depends on the terminal budget, StratPPI is run separately at each reported budget.
+The main comparison uses α = 0.5, half of the remaining budget on the pilot; Appendix EC.3.3
+reports the full grid of pilot fractions.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec13
+EC.3.3. Policy constants
+All main comparisons use the same policy constants: γ = 0.08 for TRD-UCB, ν0 = 2 for
+TRD-TS and TS-Neyman (human-only), c = 5 for TRD-ε-Greedy, and α = 0.5 for StratPPI
+(Appendix EC.3.2). These constants were selected once from the candidate grids in Table EC.2,
+based on comparisons of the mean allocation-objective gap to the Oracle over separate Synthetic
+tuning replications and Twin tuning replays, and are held fixed across the main experimental con-
+ditions. TRD-UCB’s γ = 0.08 is also selected by either environment alone. Because the Twin tuning
+replays use the same 68-question pool, the task-split check in Appendix EC.5.3 is a within-pool
+check rather than a held-out-task test.
+Table EC.2 Tuning grid for TRD-UCB, TRD-TS, and TRD-ε-Greedy, with the StratPPI pilot fraction: relative
+gap (%) of each policy setting to the same-stream Oracle, averaged over B ∈ {500, 1,000, 2,000} on the Synthetic
+tuning design and over B ∈ {1,000, 2,000, 3,000, 4,000} on the Twin tuning replays.
+Setting Allocation objective Realized MSE
+Synthetic Twin Mean Synthetic Twin Mean
+TRD-UCB γ = 0.08 9.5 2.1 5.8 9.5 6.9 8.2
+TRD-UCB γ = 0.16 9.9 2.5 6.2 9.4 6.2 7.8
+TRD-UCB γ = 0.04 10.4 2.7 6.5 11.9 10.4 11.2
+TRD-UCB γ = 0.32 11.5 3.5 7.5 10.4 6.0 8.2
+TRD-UCB γ = 0.02 12.2 4.7 8.4 14.1 16.5 15.3
+TRD-UCB γ = 0.64 15.2 4.7 9.9 14.8 6.6 10.7
+TRD-TS ν0 = 2 13.3 2.8 8.1 12.4 10.1 11.2
+TRD-TS ν0 = 1 12.3 3.9 8.1 12.4 13.6 13.0
+TRD-TS ν0 = 0.5 11.5 5.9 8.7 10.8 19.5 15.2
+TRD-TS ν0 = 5 15.2 2.3 8.7 14.8 7.1 11.0
+TRD-TS ν0 = 10 17.6 2.4 10.0 17.1 6.1 11.6
+TRD-ε-Greedy c = 5 29.3 4.4 16.9 29.9 13.3 21.6
+TRD-ε-Greedy c = 2 21.4 17.0 19.2 22.0 42.2 32.1
+TRD-ε-Greedy c = 10 37.8 5.1 21.4 39.6 8.2 23.9
+TRD-ε-Greedy c = 20 44.2 7.7 26.0 46.7 9.2 28.0
+TRD-ε-Greedy c = 1 17.0 48.5 32.8 18.2 97.5 57.9
+TRD-ε-Greedy c = 0.5 17.7 103.3 60.5 20.3 176.9 98.6
+StratPPI α = 0.5 15.5 3.6 9.6 17.0 10.2 13.6
+StratPPI α = 0.6 16.3 3.0 9.7 16.4 7.8 12.1
+StratPPI α = 0.7 18.2 2.2 10.2 18.4 6.7 12.6
+StratPPI α = 0.4 16.4 5.9 11.2 18.4 15.8 17.1
+StratPPI α = 0.8 21.3 2.5 11.9 20.6 6.4 13.5
+StratPPI α = 0.3 18.6 10.1 14.4 21.0 25.0 23.0
+StratPPI α = 0.9 25.9 4.4 15.2 25.0 6.9 15.9
+StratPPI α = 0.2 23.1 21.1 22.1 26.3 47.8 37.0
+StratPPI α = 0.1 32.4 59.0 45.7 38.1 111.3 74.7
+Uniform (AI-augmented) 35.3 10.2 22.7 35.2 10.1 22.6
+Notes: Each environment uses 200 tuning replications or replays. Within each family, rows are ordered by the Mean
+allocation-objective gap; bold marks the setting used in all experiments. StratPPI is run separately at each terminal
+budget. Uniform (AI-augmented) is shown for reference.
+Supplementary Appendix
+ec14 Allocating Human Oversight in AI-Enabled Analytics
+EC.4. Additional Numerical Results
+EC.4.1. Complete Synthetic comparisons
+Section 4.2 reports realized error for the seven implementable methods. This appendix adds two
+elements on the same 500 replications: the expected-MSE counterpart of every comparison and the
+labels each method saves relative to Traditional (human-only) and to Uniform (AI-augmented).
+Expected MSE uses ∑ q wq Aq /nq for AI-augmented outputs and ∑ q wq Var(Yq )/nq for human-only
+outputs, with the analytic pre-clipping variances of Section 4.1.
+Table EC.3 reports both gaps at B = 1,000 and 2,000 and the labels saved at equal realized
+error. TRD-UCB has the smallest expected and realized gaps among the implementable methods
+at both budgets; at B = 2,000 they are 3.4% and 3.5%, against 6.9% and 6.6% for TRD-TS and
+7.6% and 8.8% for StratPPI. To reach the realized error of Traditional (human-only) at 1,000,
+1,500, and 2,000 labels, TRD-UCB needs 41.9%, 45.9%, and 48.4% fewer labels, against 47.3%
+to 51.6% for the Oracle and 31.6% to 35.6% for Uniform (AI-augmented). To reach the realized
+error of Uniform (AI-augmented) at the same budgets, TRD-UCB needs 17.9%, 21.2%, and 22.7%
+fewer labels, against 24.6% to 25.7% for the Oracle, 15.5% to 20.1% for TRD-TS, and 12.8% to
+18.7% for StratPPI. With c = 5 and Q = 100, the exploration probability min{1, 500/τ } of TRD-
+ε-Greedy equals one for the first 500 labels after initialization, so the policy allocates at random,
+close to Uniform (AI-augmented), up to about B = 800 and then approaches TRD-TS (Figure 3);
+its realized gap is 34.9% at B = 1,000 and 9.7% at B = 2,000.
+Table EC.3 Synthetic baseline: expected-MSE and realized-MSE gaps to the Oracle and labels saved relative
+to Traditional (human-only) and to Uniform (AI-augmented) at equal realized MSE (500 replications).
+Expected-MSE gap Realized-MSE gap Saved vs. Traditional (%) Saved vs. Uniform (%)
+Method 1,000 2,000 1,000 2,000 1,000 1,500 2,000 1,000 1,500 2,000
+Oracle 5.48 2.74 5.96 2.87 47.3 50.3 51.6 24.6 25.1 25.7
+TRD-UCB (Ours) 8.3% 3.4% 7.5% 3.5% 41.9 45.9 48.4 17.9 21.2 22.7
+Traditional (human-only) 127.3% 127.5% 105.3% 115.5% — — — −52.4 n.a. n.a.
+TS-Neyman (human-only) 93.7% 84.6% 75.2% 75.5% 13.6 16.4 17.8 −27.0 −27.9 n.a.
+Uniform (AI-augmented) 36.2% 36.4% 35.5% 36.7% 31.6 34.0 35.6 — — —
+StratPPI 15.3% 7.6% 15.2% 8.8% 37.8 42.5 45.5 12.8 17.0 18.7
+TRD-TS 12.9% 6.9% 11.0% 6.6% 39.9 44.3 47.0 15.5 18.5 20.1
+TRD-ε-Greedy 35.2% 9.0% 34.9% 9.7% 25.8 33.9 40.5 0.2 10.6 16.6
+Notes: Q = 100, ρq ∼ Beta(2, 1), h = 2, K = 3. The Oracle row gives its expected and realized MSE (×10−2) and its
+labels saved. Labels saved use the earliest budget from which a method’s mean realized MSE stays at or below that
+of the reference method (Traditional (human-only) or Uniform (AI-augmented)) at the target budget, interpolated
+linearly; negative values mean that more labels are needed, and n.a. that the target is not reached by B = 2,000.
+StratPPI uses α = 0.5, TRD-TS ν0 = 2, TRD-ε-Greedy c = 5.
+Figures EC.1 and EC.2 give the expected-MSE counterparts of Figures 4 and 5. Across the five
+AI-quality settings, TRD-UCB’s expected gap stays between 3.1% and 4.1%, against 6.2% to 7.1%
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec15
+for TRD-TS, 7.0% to 7.8% for StratPPI, 8.2% to 9.2% for TRD-ε-Greedy, and 32% to 39% for
+Uniform (AI-augmented). The difficulty-heterogeneity comparison has the same exception as the
+realized one: at h = 0.5, TRD-TS has the smaller expected gap (2.4% against 3.1%); from h = 1
+on, TRD-UCB has the smallest.
+Figures EC.3 and EC.4 repeat the realized-MSE comparisons of Figures 4 and 5 at B = 1,000,
+with the same settings and policy constants.
+0.3 0.4 0.5 0.6 0.7 0.8 0.9
+Mean AI quality E[ρq]
+2
+3
+4
+5
+6Expected MSE (×10−2)
+(a)
+0.3 0.4 0.5 0.6 0.7 0.8 0.9
+Mean AI quality E[ρq]
+3
+5
+10
+20
+30
+Expected MSE gap
+to Oracle (%, log scale)
+(b)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure EC.1 Synthetic AI-quality sensitivity, expected MSE, at B = 2,000, h = 2, K = 3, and 500 replications
+per setting. (a) Expected MSE (×10−2) of all methods, with Var(Yq ) for human-only outputs. (b)
+Expected-MSE gap to the same-path Oracle for the AI-augmented methods.
+0.6 0.8 1.0 1.2 1.4 1.6 1.8 2.0
+Difficulty heterogeneity h
+3
+4
+5
+6Expected MSE (×10−2)
+(a)
+0.6 0.8 1.0 1.2 1.4 1.6 1.8 2.0
+Difficulty heterogeneity h
+3
+5
+10
+20
+30
+Expected MSE gap
+to Oracle (%, log scale)
+(b)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure EC.2 Synthetic difficulty-heterogeneity sensitivity, expected MSE, at B = 2,000, ρq ∼ Beta(2, 1), K = 3,
+and 500 replications per h. Panels as in Figure EC.1.
+Supplementary Appendix
+ec16 Allocating Human Oversight in AI-Enabled Analytics
+0.3 0.4 0.5 0.6 0.7 0.8 0.9
+Mean AI quality E[ρq]
+4
+6
+8
+10
+12Realized MSE (×10−2)
+(a)
+0.3 0.4 0.5 0.6 0.7 0.8 0.9
+Mean AI quality E[ρq]
+5
+10
+20
+30
+Realized MSE gap
+to Oracle (%, log scale)
+(b)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure EC.3 Synthetic AI-quality sensitivity, realized MSE, at B = 1,000, h = 2, K = 3, and 500 replications per
+setting. (a) Realized MSE (×10−2) of all methods. (b) Realized-MSE gap to the same-path Oracle
+for the AI-augmented methods, with paired 95% Monte Carlo bands.
+0.6 0.8 1.0 1.2 1.4 1.6 1.8 2.0
+Difficulty heterogeneity h
+6
+8
+10
+12Realized MSE (×10−2)
+(a)
+0.6 0.8 1.0 1.2 1.4 1.6 1.8 2.0
+Difficulty heterogeneity h
+3
+5
+10
+20
+30
+Realized MSE gap
+to Oracle (%, log scale)
+(b)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure EC.4 Synthetic difficulty-heterogeneity sensitivity, realized MSE, at B = 1,000, ρq ∼ Beta(2, 1), K = 3,
+and 500 replications per h. Panels as in Figure EC.3.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec17
+EC.4.2. Complete Twin comparisons
+Section 5 reports realized error for the seven implementable methods. This appendix adds, on
+the same 500 paired streams, the expected-MSE counterpart of each Twin table, label efficiency
+relative to Uniform (AI-augmented), and the heterogeneity setting h = 0.25. Expected MSE uses
+∑
+q wq Aq /nq for AI-augmented outputs and the empirical-pool ∑ q wq Var(Yq )/nq for human-only
+outputs.
+EC.4.2.1. Budgets and label efficiency Table EC.4 reports the budget comparison on
+expected MSE; Figure 7 shows both gap paths. On expected MSE, TRD-UCB has the smallest
+gap at every budget (3.8%, 2.1%, 1.5%, and 1.2% at B = 1,000 to 4,000), followed by TRD-TS
+and StratPPI; the realized ranking is the one discussed in Section 5.2. TRD-ε-Greedy reaches an
+expected gap of 3.6% at B = 2,000, but its realized gap stays near 12% at every budget, so its
+allocation-objective gains do not carry over to realized error on this pool.
+Table EC.4 Twin expected MSE (×10−2, 68-question sum) across budgets, 500 paired streams. Gap to Oracle
+(%) in parentheses.
+B Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+1,000 44.5 46.2 (3.8%) 51.0 (14.5%) 48.7 (9.3%) 49.2 (10.5%) 47.4 (6.4%) 46.7 (4.8%) 47.3 (6.1%)
+2,000 22.3 22.7 (2.1%) 25.5 (14.4%) 23.9 (7.3%) 24.6 (10.3%) 23.1 (3.8%) 22.9 (2.9%) 23.1 (3.6%)
+3,000 14.8 15.1 (1.5%) 16.9 (14.1%) 15.8 (6.5%) 16.3 (10.0%) 15.2 (2.5%) 15.1 (2.0%) 15.4 (3.6%)
+4,000 11.1 11.3 (1.2%) 12.7 (14.1%) 11.8 (6.0%) 12.2 (10.0%) 11.3 (1.9%) 11.3 (1.5%) 11.5 (3.5%)
+Notes: Expected MSE is ∑ q Aq /nq (B) for AI-augmented outputs and ∑ q Var(Yq )/nq (B) for human-only outputs,
+at each method’s terminal counts. Bold marks the lowest non-Oracle value in each row. StratPPI uses α = 0.5,
+TRD-TS ν0 = 2, TRD-ε-Greedy c = 5.
+Figure EC.5 repeats the label-efficiency calculation of Figure 8 with Uniform (AI-augmented)
+as the target, so that every method is compared with uniform allocation under the same corrected
+estimator. TRD-UCB needs 1.1% more labels at the 1,000-label target and 2.5%, 4.0%, and 4.5%
+fewer at the 2,000-, 3,000-, and 4,000-label targets; the Oracle saves 7.7% to 9.3%. StratPPI and
+TRD-TS save at most 3.0% and 3.1%.
+Supplementary Appendix
+ec18 Allocating Human Oversight in AI-Enabled Analytics
+1000 1500 2000 2500 3000 3500 4000
+Budget Uniform (AI-augmented) needs
+-6
+-4
+-2
+0
+2
+4
+6
+8
+10
+Budget saved (%) relative to
+Uniform (AI-augmented)
+Traditional (human-only)
+TS-Neyman (human-only)
+Uniform (AI-augmented)
+StratPPI
+TRD-TS
+TRD-ε-Greedy
+TRD-UCB (Ours)
+Oracle
+Figure EC.5 Twin labels saved at equal mean realized MSE relative to Uniform (AI-augmented). Required budget
+is the earliest budget from which a method’s mean error remains at or below the target through
+B = 5,000, with linear interpolation. Targets below B = 1,000 are omitted.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec19
+EC.4.2.2. Weights, costs, and difficulty Tables EC.5 and EC.6 give the expected-MSE
+counterparts of Tables 4 and 5, and Table EC.7 adds h = 0.25 to the realized comparison. In
+every weight and cost row, TRD-UCB has the lowest expected MSE among the implementable
+methods, with gaps between 2.1% and 2.3%. The heterogeneity comparison shows where adaptive
+learning does not pay. At h = 0 all difficulties are equal, uniform allocation is optimal, and Uniform
+(AI-augmented) is within 0.2% of the Oracle on both measures; at h = 0.25 it remains the best
+implementable method (realized gap 0.7%, against 5.0% for TRD-UCB). From h = 0.5 to 1.5,
+TRD-UCB has the lowest expected MSE; on realized MSE, Uniform (AI-augmented) remains
+lowest at h = 0.5 (2.9% against 5.5%), and TRD-UCB is lowest from h = 1 on. At h = 2, StratPPI
+(4.8%), TRD-ε-Greedy (5.3%), and TRD-TS (5.6%) have smaller expected gaps than TRD-UCB
+(6.3%), whose additive bonus term over-samples the easiest questions (Section 5.4); on realized
+error TRD-UCB (13.6%) and StratPPI (13.7%) are close.
+Table EC.5 Twin expected MSE (×10−2) under weight and cost heterogeneity, B = 2,000, 500 paired streams.
+Gap to Oracle (%) in parentheses.
+(a) Varying weights, cq = 1
+a Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+0.00 22.3 22.7 (2.1%) 25.5 (14.4%) 23.9 (7.3%) 24.6 (10.3%) 23.1 (3.8%) 22.9 (2.9%) 23.1 (3.6%)
+0.25 21.9 22.3 (2.2%) 25.2 (15.4%) 23.5 (7.4%) 24.3 (11.3%) 22.7 (3.8%) 22.5 (2.9%) 22.6 (3.6%)
+0.50 21.2 21.6 (2.2%) 25.0 (17.9%) 22.7 (7.4%) 24.1 (13.8%) 22.0 (3.8%) 21.8 (3.0%) 21.9 (3.6%)
+0.75 20.2 20.6 (2.2%) 24.7 (22.6%) 21.7 (7.4%) 23.9 (18.4%) 21.0 (3.9%) 20.8 (3.1%) 20.9 (3.8%)
+1.00 18.5 19.0 (2.3%) 24.5 (32.0%) 20.0 (7.6%) 23.6 (27.4%) 19.6 (5.6%) 19.2 (3.4%) 19.5 (5.4%)
+(b) Varying costs, wq = 1
+a Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+0.00 22.3 22.7 (2.1%) 25.5 (14.4%) 23.9 (7.3%) 24.6 (10.3%) 23.1 (3.8%) 22.9 (2.9%) 23.1 (3.6%)
+0.25 22.4 22.9 (2.2%) 25.6 (14.1%) 24.1 (7.3%) 24.7 (10.0%) 23.3 (3.8%) 23.1 (2.9%) 23.2 (3.6%)
+0.50 22.3 22.8 (2.2%) 25.6 (14.8%) 24.0 (7.4%) 24.7 (10.7%) 23.2 (3.8%) 23.0 (3.0%) 23.1 (3.5%)
+0.75 22.0 22.5 (2.3%) 25.8 (17.2%) 23.6 (7.5%) 24.8 (13.0%) 22.8 (3.8%) 22.7 (3.1%) 22.7 (3.4%)
+1.00 21.1 21.6 (2.3%) 25.9 (22.5%) 22.7 (7.6%) 25.0 (18.1%) 21.9 (3.8%) 21.8 (3.2%) 21.8 (3.3%)
+Notes: Scenarios as in Table 4. Expected MSE as in Table EC.4. Bold marks the lowest non-Oracle value in each
+row.
+Appendix EC.5 reports the robustness checks on the same Twin streams.
+Supplementary Appendix
+ec20 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.6 Twin expected-MSE gaps to Oracle (×10−2) under varying Aq heterogeneity, B = 2,000, 500 paired
+streams. Mean Aq is held constant.
+h Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+0.00 24.5 0.44 (1.8%) 0.90 (3.7%) 1.59 (6.5%) 0.00 (0.0%) 1.23 (5.0%) 0.73 (3.0%) 1.01 (4.1%)
+0.25 24.3 0.40 (1.6%) 1.07 (4.4%) 1.56 (6.4%) 0.17 (0.7%) 1.14 (4.7%) 0.68 (2.8%) 0.96 (4.0%)
+0.50 23.9 0.39 (1.6%) 1.53 (6.4%) 1.55 (6.5%) 0.63 (2.6%) 1.04 (4.4%) 0.64 (2.7%) 0.90 (3.8%)
+1.00 22.3 0.47 (2.1%) 3.20 (14.4%) 1.64 (7.3%) 2.29 (10.3%) 0.85 (3.8%) 0.65 (2.9%) 0.80 (3.6%)
+1.50 20.0 0.72 (3.6%) 5.48 (27.4%) 1.86 (9.3%) 4.58 (22.9%) 0.76 (3.8%) 0.76 (3.8%) 0.80 (4.0%)
+2.00 17.6 1.11 (6.3%) 7.91 (45.0%) 2.22 (12.6%) 7.01 (39.8%) 0.84 (4.8%) 0.99 (5.6%) 0.94 (5.3%)
+Notes: The Oracle column gives its expected MSE; the other columns give each method’s expected MSE minus the
+Oracle’s, with the relative gap in parentheses. h = 0 makes all Aq equal; h = 1 is the empirical difficulty. Bold marks
+the lowest non-Oracle gap in each row.
+Table EC.7 Twin realized-MSE gaps to Oracle (×10−2) under varying Aq heterogeneity, including h = 0.25,
+B = 2,000, 500 paired streams.
+h Oracle TRD-UCB (Ours) Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy
+0.00 25.1 1.22 (4.9%) 0.66 (2.6%) 2.50 (10.0%) 0.04 (0.2%) 2.74 (10.9%) 1.93 (7.7%) 2.35 (9.4%)
+0.25 24.9 1.25 (5.0%) 0.81 (3.2%) 2.56 (10.3%) 0.19 (0.7%) 2.61 (10.5%) 2.07 (8.3%) 2.50 (10.0%)
+0.50 24.4 1.35 (5.5%) 1.33 (5.4%) 2.89 (11.8%) 0.70 (2.9%) 2.49 (10.2%) 2.23 (9.1%) 2.61 (10.7%)
+1.00 22.9 1.66 (7.3%) 2.97 (13.0%) 3.32 (14.5%) 2.33 (10.2%) 2.41 (10.5%) 2.55 (11.2%) 2.64 (11.6%)
+1.50 20.6 2.12 (10.3%) 5.30 (25.8%) 3.63 (17.7%) 4.63 (22.5%) 2.27 (11.0%) 2.73 (13.3%) 2.67 (13.0%)
+2.00 18.1 2.47 (13.6%) 7.80 (43.1%) 3.98 (22.0%) 7.09 (39.2%) 2.49 (13.7%) 2.84 (15.7%) 2.84 (15.7%)
+Notes: As in Table 5, with the setting h = 0.25 added.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec21
+EC.4.3. Gain attribution and mechanisms
+Relative to Traditional (human-only), TRD-UCB changes three things: the final estimate is cor-
+rected with the AI predictions, labels are allocated adaptively, and the allocation index uses the
+learned rectification difficulty rather than the raw human variance. This appendix adds these com-
+ponents one at a time and then compares TRD-UCB with each primary method; Appendix EC.4.4
+examines how reusing acquired labels affects realized error.
+EC.4.3.1. Layered decomposition Table EC.8 moves from Traditional (human-only) to
+TRD-UCB in steps that each change one component, on the replications of Sections 4 and 5.
+In panel (a), AI correction is added first: Uniform (AI-augmented) keeps uniform allocation and
+replaces the sample mean with the PPI++ estimate. UCB(Raw) then allocates adaptively by
+online estimates of the raw human variance Var(Y ) and reports the same PPI++ estimate. TRD-
+UCB finally replaces the raw variance in the index with the learned rectification difficulty. Panel
+(b) reverses the first two steps: UCB(Raw, human-only) allocates by the raw-variance index and
+reports the sample mean, and UCB(Raw) applies the PPI++ estimate on the same acquisition
+path. All policies use the same streams, so each step is a paired difference; steps are expressed in
+percentage points of Traditional’s realized MSE and add up to TRD-UCB’s total reduction.
+In Synthetic, every step lowers realized error, with intervals excluding zero. At B = 2,000, AI
+correction contributes 36.5 percentage points, adaptive allocation 13.3, and the residual index 2.1,
+for a total of 52.0, and 1.6 points remain to the Oracle. The two orders give different shares: adaptive
+allocation contributes 20.8 points when it comes first and AI correction 29.0 after it, because once
+the estimate is corrected, less variance remains to be allocated. On the Twin pool, AI correction
+contributes 1.7 to 2.8 points. Adaptive allocation contributes −1.3 points at B = 1,000, with an
+interval just below zero, and 2.2 to 4.3 points from B = 2,000 to 4,000, where it is the largest
+component. The residual index contributes at most 0.6 points on this pool; Appendix EC.4.3.2
+examines how this increment changes with differences in residual ratios. AI correction contributes
+about as much on the adaptive path as on the uniform one (1.9 to 2.9 against 1.7 to 2.8 points).
+EC.4.3.2. Why the residual ratio matters for allocation UCB(Raw) and TRD-UCB
+use the same adaptive rule of Carpentier et al. (2015), extended with label costs, and the same
+final PPI++ estimator; only the variance estimate entering the index differs. Write Vq = Var(Yq )
+and aq = Aq /Vq , the fraction of human-response variance remaining after AI correction. Their
+known-variance allocations satisfy
+nRaw q ∝
+√
+wq Vq
+cq
+, nResidual q ∝
+√
+wq Vq aq
+cq
+.
+Supplementary Appendix
+ec22 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.8 Layered realized-MSE reduction from Traditional (human-only) to TRD-UCB, in percentage points
+of Traditional’s realized MSE, with paired 95% Monte Carlo intervals, 500 paired replications.
+Synthetic Twin
+Step 1,000 2,000 1,000 2,000 3,000 4,000
+(a) Estimator first
++ AI correction (Uniform, AI-augmented) 34.0 [32.6, 35.4] 36.5 [35.1, 38.0] 1.7 [1.3, 2.1] 2.5 [2.1, 2.9] 2.7 [2.3, 3.0] 2.8 [2.4, 3.2]
++ adaptive allocation (UCB(Raw)) 11.5 [10.4, 12.7] 13.3 [12.2, 14.4] −1.3 [−2.5, −0.04] 2.2 [1.0, 3.3] 3.4 [2.2, 4.6] 4.3 [3.1, 5.5]
++ residual index (TRD-UCB) 2.1 [1.5, 2.8] 2.1 [1.7, 2.6] 0.2 [−0.1, 0.6] 0.4 [0.03, 0.8] 0.6 [0.2, 1.0] 0.2 [−0.1, 0.6]
+(b) Allocation first
++ adaptive allocation (UCB(Raw), human-only) 17.8 [16.4, 19.3] 20.8 [19.3, 22.3] −1.5 [−2.7, −0.3] 2.0 [0.9, 3.2] 3.2 [2.0, 4.4] 4.2 [3.0, 5.4]
++ AI correction (UCB(Raw)) 27.7 [26.7, 28.6] 29.0 [28.1, 30.0] 1.9 [1.5, 2.4] 2.6 [2.2, 3.0] 2.8 [2.4, 3.2] 2.9 [2.6, 3.3]
++ residual index (TRD-UCB) 2.1 [1.5, 2.8] 2.1 [1.7, 2.6] 0.2 [−0.1, 0.6] 0.4 [0.03, 0.8] 0.6 [0.2, 1.0] 0.2 [−0.1, 0.6]
+TRD-UCB total 47.6 [45.9, 49.3] 52.0 [50.2, 53.7] 0.7 [−0.6, 2.0] 5.1 [3.9, 6.3] 6.6 [5.3, 7.9] 7.3 [6.0, 8.6]
+Remaining gap to the Oracle 3.7 [3.1, 4.2] 1.6 [1.3, 2.0] 10.5 [9.4, 11.5] 6.4 [5.5, 7.4] 4.6 [3.7, 5.4] 3.4 [2.7, 4.1]
+Notes: Each row adds one component to the policy of the row above, starting from Traditional (human-only); the
+policy reached by each step is given in parentheses. Positive values are reductions. All AI-augmented policies refit
+the learned-coefficient PPI++ estimate, and UCB(Raw) and UCB(Raw, human-only) share the same acquisition
+path. The Oracle row is TRD-UCB’s remaining gap to the Oracle.
+If aq = a > 0 for every question, the common factor cancels and the two allocation shares coincide.
+When the ratios differ, residual-based allocation shifts labels toward questions where AI leaves more
+variation unexplained, relative to raw-variance allocation. For example, two questions with equal
+Vq , weights, and costs but residual ratios of 0.24 and 0.96 receive labels in a 1:2 ratio under residual
+allocation, compared with 1:1 under raw allocation. Thus the additional allocation value depends
+on differences in residual ratios across questions. On the original Twin pool, using known Vq instead
+of Aq raises the objective by only 0.24%, consistent with the small residual-index increment in
+Table EC.8. In the main Synthetic design, the residual index lowers realized MSE by 4.2% relative
+to UCB(Raw) at B = 2,000.
+We examine this mechanism by varying the dispersion of aq while keeping ∑ q Aq / ∑ q Vq = 0.6.
+In Synthetic, we set vq = 1, retain ση = 0.5, and assign equal numbers of questions to ρ2 q = 0.5 ± d,
+where d ∈ {0, 0.2, 0.4, 0.45}. This gives Vq = 1.25 and aq = 0.6 ∓ 0.8d before the model’s original
+clipping at [−10, 10].
+The Twin-based semi-synthetic design retains all human responses and their sampling probabil-
+ities, replacing only the AI signals by
+~Sq = µq + √ Vq ( rq Zq + √ 1 − r2 q Eq ) , Zq = (Yq − µq )/ √ Vq .
+Independent uniform noise is centered, orthogonalized against Zq , and standardized within each
+question pool to form Eq . We set r2 q = 0.4 + 0.8dzq , so aq = 0.6 − 0.8dzq . Random equal-size group
+indicators are centered with weights Vq and rescaled to maxq |zq | = 1; hence ∑ q Vq zq = 0 and the
+average residual fraction stays fixed. Both policies use K = 3, γ = 0.08, shared potential observation
+streams, and the same final PPI++ coefficient fit over [0, 1]. The common range bound is ¯R = 20
+in Synthetic and ¯R ≈ 4.17 in the constructed Twin pools.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec23
+Table EC.9 Residual ratios and the value of residual-based allocation, B = 2,000.
+Residual ratios Reduction relative to UCB(Raw) (%)
+Design d Low / high Allocation objective Realized MSE
+Synthetic 0 0.60 / 0.60 0.0 [−0.1, 0.0] 1.4 [0.7, 2.1]
+0.2 0.44 / 0.76 1.9 [1.8, 1.9] 3.5 [2.7, 4.2]
+0.4 0.28 / 0.92 8.0 [7.9, 8.1] 8.9 [8.0, 9.8]
+0.45 0.24 / 0.96 10.4 [10.3, 10.5] 10.8 [9.9, 11.7]
+Twin semi-synthetic 0 0.60 / 0.60 −0.2 [−0.3, −0.2] 3.4 [2.2, 4.5]
+0.2 0.45 / 0.75 1.1 [1.0, 1.2] 3.5 [2.4, 4.6]
+0.4 0.30 / 0.91 5.2 [4.9, 5.5] 6.7 [5.2, 8.2]
+0.45 0.26 / 0.94 6.7 [6.3, 7.1] 7.9 [6.4, 9.4]
+Notes: The aggregate residual fraction ∑ q Aq / ∑ q Vq is 0.6 throughout. Low / high gives the two residual ratios in
+Synthetic and the mean of the within-pool minimum / maximum across 20 constructed Twin pools. Brackets give
+paired pointwise 95% Monte Carlo intervals from 500 independent Synthetic replications or 20 Twin pools with 25
+paired replays each; Twin intervals are calculated across pools. Positive reductions favor TRD-UCB.
+Table EC.9 connects the residual ratios to allocation performance. With a common ratio of
+0.60, the residual index provides no allocation-objective improvement. As the two ratios separate
+to 0.24/0.96 in Synthetic and approximately 0.26/0.94 in the Twin-based design, the objective
+reductions reach 10.4% and 6.7%; realized MSE falls by 10.8% and 7.9%. The intermediate settings
+show the same increasing pattern in the allocation objective, although the average amount of
+unexplained variation stays fixed.
+To check the role of label reuse (Appendix EC.4.4), we also retain each policy’s acquired counts
+and refit PPI++ on 20 independent fresh label sets per replay. At d = 0, the MSE reductions are
+0.0% in Synthetic and −0.3% in the Twin-based design; at d = 0.45, they are 10.6% and 5.8%. The
+gains under heterogeneous residual ratios therefore persist when estimation uses labels independent
+of those that determined the allocation.
+The preceding designs hold the average residual fraction fixed. In practice, the human–AI corre-
+lation usually differs across questions, and how strong it is depends on the quality of the predictor.
+Table EC.10 therefore varies both whether the correlation is weak or strong and whether it is equal
+across questions or differs between them. Questions are split into two equal random groups. The
+correlation is 0.2 or 0.8 for all questions, or differs by 0.3 between the groups around the same
+levels (0.05 / 0.35 and 0.65 / 0.95). In Synthetic, Q = 100, vq is drawn as in Section 4.1 with
+h = 2, and Yq = √vq U and Sq = √vq (ρq U + √1 − ρ2 q ε) without additional response noise, so that
+Aq = vq (1 − ρ2 q ). The Twin-based design keeps all human responses and uses the signal construc-
+tion above with rq set to these correlations. Uniform (AI-augmented), UCB(Raw), and TRD-UCB
+share the observation streams and the final PPI++ estimate, with 500 Synthetic replications and
+20 constructed Twin pools with 25 replays each.
+Supplementary Appendix
+ec24 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.10 Realized MSE and allocation objective (×10−2) by level and spread of the human–AI correlation,
+B = 2,000. Gap to Oracle (%) in parentheses.
+Correlation Groups Oracle TRD-UCB UCB(Raw) Uniform (AI-aug.)
+A. Realized MSE
+Synthetic
+Weak, equal 0.20 / 0.20 3.79 3.90 (2.9) 3.86 (1.9) 4.94 (30.4)
+Weak, different 0.05 / 0.35 3.70 3.81 (2.8) 3.78 (2.1) 4.82 (30.3)
+Strong, equal 0.80 / 0.80 1.43 1.48 (3.3) 1.50 (4.5) 1.87 (30.1)
+Strong, different 0.65 / 0.95 1.14 1.20 (5.4) 1.38 (20.8) 1.72 (50.8)
+Twin semi-synthetic
+Weak, equal 0.20 / 0.20 22.84 24.67 (8.0) 24.72 (8.2) 25.21 (10.4)
+Weak, different 0.05 / 0.35 22.29 24.14 (8.3) 24.22 (8.6) 24.68 (10.7)
+Strong, equal 0.80 / 0.80 9.20 10.04 (9.0) 10.88 (18.2) 10.18 (10.6)
+Strong, different 0.65 / 0.95 7.49 8.41 (12.3) 10.14 (35.5) 9.38 (25.2)
+B. Allocation objective
+Synthetic
+Weak, equal 0.20 / 0.20 3.65 3.76 (3.1) 3.75 (2.9) 4.77 (30.8)
+Weak, different 0.05 / 0.35 3.56 3.67 (3.1) 3.67 (3.0) 4.66 (31.0)
+Strong, equal 0.80 / 0.80 1.37 1.42 (3.9) 1.41 (2.9) 1.79 (30.8)
+Strong, different 0.65 / 0.95 1.09 1.16 (6.1) 1.32 (20.8) 1.68 (53.7)
+Twin semi-synthetic
+Weak, equal 0.20 / 0.20 22.31 22.79 (2.1) 22.77 (2.1) 24.44 (9.5)
+Weak, different 0.05 / 0.35 21.76 22.22 (2.1) 22.23 (2.2) 23.85 (9.6)
+Strong, equal 0.80 / 0.80 8.37 8.60 (2.8) 8.54 (2.1) 9.16 (9.5)
+Strong, different 0.65 / 0.95 6.64 7.22 (8.7) 7.96 (19.8) 8.51 (28.1)
+Notes: Groups give the human–AI correlations of the two halves of the questions. Synthetic sums over 100 questions
+and Twin over 68; all methods report the same PPI++ estimate. Bold marks the lowest value among the
+implementable methods. Each Synthetic setting uses 500 replications; each Twin setting uses 20 constructed pools
+with 25 paired replays each.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec25
+TRD-UCB has a lower realized MSE and allocation objective than Uniform (AI-augmented) in
+every setting of the table. Its realized MSE is 2.8% to 5.4% above the Oracle’s in Synthetic and
+8.0% to 12.3% in the Twin-based design, against 30.1% to 50.8% and 10.4% to 25.2% for uniform
+allocation; the gain over uniform allocation is largest when the correlations are strong and differ
+across questions.
+Relative to UCB(Raw), the residual index matters only when the correlations both differ across
+questions and are strong. In the other three settings, TRD-UCB and UCB(Raw) perform similarly:
+their gaps to the Oracle differ by at most 1.2 percentage points, except for realized MSE in the
+Twin-based design with strong correlations, which is affected by label reuse (see below). With
+weak correlations, as on the original Twin pool (correlations at most 0.58), the AI removes little of
+each question’s human-response variance, so the residual and raw variances nearly coincide. With
+equal correlations, the residual fraction is the same for every question, so the two indexes target
+the same allocation. The small remaining differences come from learning the indexes online: the
+residual index uses a fitted coefficient, and its smaller variance gives the exploration bonus more
+weight. With strong and different correlations, the two indexes diverge: UCB(Raw)’s realized MSE
+is 20.8% above the Oracle’s in Synthetic and 35.5% in the Twin-based design, against 5.4% and
+12.3% for TRD-UCB, and the allocation objective shows the same ordering (20.8% and 19.8%
+against 6.1% and 8.7%). The residual index thus pays off when the AI explains human responses
+much better on some questions than on others, and the payoff grows with the strength of the
+correlation because 1 − ρ2 q falls faster as ρq grows. An intermediate level of 0.5 gives intermediate
+results. Because the same policy is used throughout, a firm does not need to know in advance how
+strong or how uneven its predictor’s accuracy is: TRD-UCB improves on uniform allocation in
+each case and adds to the gains of raw-variance allocation when the predictor is accurate on some
+questions but not on others.
+In the two strong-correlation rows of the Twin-based design, UCB(Raw)’s realized MSE exceeds
+Uniform’s although its allocation objective is lower, and with equal correlations TRD-UCB’s real-
+ized MSE is well below UCB(Raw)’s although their allocation objectives are close. These realized
+differences arise in estimation from the reuse of acquired labels (Appendix EC.4.4), not from the
+allocation itself.
+EC.4.3.3. Comparison with each primary method Table EC.11 reports TRD-UCB’s
+paired realized-MSE reduction relative to each implementable method of the main comparison. In
+Synthetic all ten contrasts favor TRD-UCB, with intervals excluding zero; the smallest is 2.8%
+against TRD-TS at B = 2,000. On the Twin pool TRD-UCB is better than TS-Neyman (human-
+only), StratPPI, and TRD-TS at every displayed budget, and better than Uniform (AI-augmented)
+at B = 2,000, 3,000, and 4,000 (2.7%, 4.1%, and 4.7%). At B = 1,000 its contrasts with Uniform
+(AI-augmented) and Traditional (human-only) have intervals that include zero.
+Supplementary Appendix
+ec26 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.11 TRD-UCB’s realized-MSE reduction relative to each primary method (% of the comparator’s
+mean), with paired 95% Monte Carlo intervals, 500 paired replications.
+Synthetic Twin
+Comparator 1,000 2,000 1,000 2,000 3,000 4,000
+Traditional (human-only) 47.6 [45.9, 49.3] 52.0 [50.2, 53.7] 0.7 [−0.6, 2.0] 5.1 [3.9, 6.3] 6.6 [5.3, 7.9] 7.3 [6.0, 8.6]
+TS-Neyman (human-only) 38.6 [37.1, 40.1] 41.0 [39.6, 42.4] 4.8 [4.0, 5.5] 6.3 [5.4, 7.3] 5.5 [4.6, 6.4] 4.8 [4.1, 5.5]
+Uniform (AI-augmented) 20.7 [18.9, 22.4] 24.3 [22.7, 25.9] −1.0 [−2.3, 0.2] 2.7 [1.5, 3.8] 4.1 [2.8, 5.3] 4.7 [3.4, 5.9]
+StratPPI 6.7 [5.6, 7.8] 4.8 [3.9, 5.7] 5.3 [4.3, 6.3] 3.0 [2.1, 3.8] 1.0 [0.2, 1.7] 1.4 [0.7, 2.1]
+TRD-TS 3.1 [2.0, 4.1] 2.8 [2.1, 3.6] 3.1 [2.4, 3.9] 3.5 [2.7, 4.3] 2.5 [1.8, 3.3] 1.2 [0.7, 1.7]
+Notes: Positive values favor TRD-UCB. StratPPI uses α = 0.5 and is run separately at each budget on the same
+streams.
+EC.4.4. Realized error and the reuse of acquired labels
+On the Twin pool, TRD-UCB’s realized error exceeds its allocation objective by more than that
+of the nonadaptive methods (Section 5.2). This section traces the excess to the reuse of acquired
+labels and shows how the exploration multiplier and variance shrinkage reduce it. This section and
+Appendix EC.4.5 use the 500 main Twin streams.
+EC.4.4.1. Reuse of acquired labels Table EC.12 separates the allocation from the reuse
+of acquired labels on the Twin pool. It keeps each policy’s final counts on the 500 streams and
+redraws independent labels at those counts. With redrawn labels, the realized error of each policy
+exceeds its allocation objective by at most 2.4%, and TRD-UCB’s realized error is 5.6%, 7.2%,
+and 7.9% below that of Uniform (AI-augmented) at B = 1,000, 2,000, and 4,000, close to the
+allocation-objective differences of 6.1%, 7.4%, and 8.0%. In the actual runs, TRD-UCB’s realized
+error exceeds its objective by 9.9% at B = 1,000, against 2.2% for Uniform (AI-augmented). This
+excess therefore comes from the dependence between the labels that set the counts and the labels
+in the estimates, not from the allocation itself.
+Twenty-five of the 68 questions are binary, and for a binary question the sample variance is a
+function of the sample mean. A running mean near an extreme can lower a variance-based index
+and delay additional acquisitions, although the confidence bonus and sample counts also enter the
+index. On the binary questions, TRD-UCB’s realized error exceeds Aq /nq by 13.0% at B = 1,000,
+against 0.7% under Uniform, and these questions carry 85% of TRD-UCB’s additional excess
+over Uniform. Keeping each policy’s final counts and redrawing the labels removes this excess
+(Table EC.12).
+EC.4.4.2. Exploration multiplier and variance shrinkage The main configuration uses
+the exploration multiplier γ = 0.08 (Appendix EC.3.3). Table EC.13 reruns the baseline with γ ∈
+{0, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64} and with the variance estimate in the index shrunk toward its
+cross-question mean by n0 ∈ {3, 10} pseudo-observations. All variants use the same streams as
+Table EC.18.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec27
+Table EC.12 Twin realized MSE with each policy’s final counts held fixed and the labels redrawn (×10−3 per
+question; 500 paired streams).
+B Policy Allocation objective Realized MSE Realized MSE, redrawn labels
+1,000 Oracle 6.549 6.686 6.703
+TRD-UCB 6.799 7.472 6.954
+Uniform (AI-augmented) 7.237 7.395 7.369
+2,000 Oracle 3.274 3.361 3.319
+TRD-UCB 3.343 3.605 3.388
+Uniform (AI-augmented) 3.611 3.703 3.651
+4,000 Oracle 1.637 1.680 1.652
+TRD-UCB 1.656 1.744 1.665
+Uniform (AI-augmented) 1.800 1.829 1.809
+Notes: The allocation objective is Q−1 ∑ q Aq /nq at the policy’s terminal counts. Redrawn labels keep each replay’s
+terminal counts and draw new pairs with replacement from the same question pools, 20 times per replay; the
+learned-coefficient estimate is refitted on the new pairs. Monte Carlo standard errors are at most 0.064 in these
+units.
+Three results follow. First, the plug-in greedy rule (γ = 0) is far worse than every other policy
+at every budget, with realized MSE about 4.7 times Uniform’s at B = 2,000; a question whose
+first labels happen to agree receives almost no further labels. This comparison supports the role
+of the confidence bonus in avoiding the displayed greedy failure. With γ = 0.08, the remaining
+excess of realized error over the allocation objective comes mainly from binary questions that
+receive fewer further labels once their running means move toward 0 or 1 (Appendix EC.4.4.1);
+a larger bonus or shrinkage reduces this feedback. Second, a larger multiplier or shrinkage trades
+a small loss on the allocation objective for a larger gain in realized error: at B = 2,000, moving
+from γ = 0.08 to 0.32 raises the objective from 3.343 to 3.390 but lowers realized MSE from 3.605
+to 3.535, and with γ = 0.32 or n0 = 10 TRD-UCB has lower realized MSE than Uniform at every
+budget, including B = 500 and 1,000, where the selected setting does not. Shrinkage with n0 = 3
+leaves the allocation objective essentially unchanged (6.802 against 6.799 at B = 1,000) and gives
+TRD-UCB lower realized MSE than Uniform at B = 1,000, 2,000, and 4,000, by 1.5%, 4.0%, and
+5.3%. For B ≥ 1,000, the excess of realized error over the objective falls from approximately 5–10%
+at γ = 0.08 to about 4–5% at γ = 0.32, against 1.6–2.7% for the nonadaptive Oracle and Uniform.
+Third, the largest relative spread in mean realized MSE across γ ∈ [0.08, 0.64] is 3.4% over the four
+displayed budgets, indicating limited sensitivity over this tested range on this pool.
+Table EC.14 reports 200 separate paired replications under the same Synthetic design (h = 2,
+ρq ∼ Beta(2, 1), B = 2,000). TRD-UCB’s realized gap to the Oracle on these replications is 2.8%
+at γ = 0.08 and 6.1% at γ = 0.32; across γ ∈ [0.08, 0.64], Synthetic mean realized MSE spans 30.07
+to 31.91 (×10−3), a relative spread of 6.1%. The main policy keeps γ = 0.08.
+Supplementary Appendix
+ec28 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.13 Twin baseline with 500 replays: exploration multiplier and variance shrinkage.
+Policy B = 500 B = 1,000 B = 2,000 B = 4,000
+MSE Obj. MSE Obj. MSE Obj. MSE Obj.
+Oracle 13.574 13.121 6.686 6.549 3.361 3.274 1.680 1.637
+Uniform (AI-aug.) 14.942 14.633 7.395 7.237 3.703 3.611 1.829 1.800
+Greedy (γ = 0) 23.951 19.322 19.369 14.828 17.228 12.789 16.239 11.881
+TRD-UCB, γ = 0.02 16.214 14.160 8.343 7.084 3.966 3.432 1.845 1.678
+TRD-UCB, γ = 0.04 16.027 14.145 7.781 6.841 3.758 3.369 1.771 1.661
+TRD-UCB, γ = 0.08 (selected) 14.980 13.807 7.472 6.799 3.605 3.343 1.744 1.656
+TRD-UCB, γ = 0.16 15.085 13.963 7.302 6.826 3.557 3.356 1.730 1.660
+TRD-UCB, γ = 0.32 14.612 14.039 7.249 6.898 3.535 3.390 1.738 1.673
+TRD-UCB, γ = 0.64 14.615 14.045 7.230 6.964 3.561 3.434 1.746 1.694
+TRD-UCB, γ = 0.08, shrink n0 = 3 15.038 13.981 7.285 6.802 3.554 3.345 1.732 1.656
+TRD-UCB, γ = 0.08, shrink n0 = 10 14.582 14.032 7.233 6.874 3.535 3.365 1.726 1.661
+Notes: 500 paired replays of the 68-question pool with wq = cq = 1 and K = 3; the same replays as Table EC.18.
+MSE is mean realized squared error of the fitted estimator and Obj. is the allocation objective Q−1 ∑ q Aq /nq , both
+in 10−3 units. Greedy uses the plug-in index without a bonus. Shrinkage replaces ˆAq in the index by
+{(nq − 1) ˆAq + n0 ¯A}/(nq − 1 + n0), where ¯A is the current cross-question mean. Monte Carlo SEs of the displayed
+MSE means are at most 0.250 in these units.
+Table EC.14 Synthetic sensitivity of realized MSE (×10−3) to the exploration multiplier (B = 2,000).
+Setting Realized MSE MC SE Gap to Oracle (%)
+TRD-UCB γ = 0.02 30.29 0.45 3.6
+TRD-UCB γ = 0.04 30.14 0.44 3.1
+TRD-UCB γ = 0.08 30.07 0.44 2.8
+TRD-UCB γ = 0.16 30.39 0.45 3.9
+TRD-UCB γ = 0.32 31.02 0.47 6.1
+TRD-UCB γ = 0.64 31.91 0.49 9.1
+Notes: The baseline Synthetic design uses Q = 100, h = 2, and question-specific ρq ∼ Beta(2, 1). These 200 paired
+replications are separate from tuning and from the 500 replications of Section 4. Gaps use the mean realized MSE of
+the feasible Oracle on these same streams.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec29
+EC.4.5. Bias and coverage by final sample size
+The intervals below are evaluated on the 500 main Twin streams. We evaluate two nominal 95%
+intervals for each question’s final estimate. The plug-in interval is
+ˆµq ± 1.96
+√
+ˆvq /nq , ˆvq = max{s2 Y,q − 2ˆλq sY S,q + ˆλ2 q s2 S,q , 0}. (EC.15)
+The moderated t interval, in the form of Smyth (2004), shrinks ˆvq toward the cross-question mean
+¯v of the fitted variances at termination by three pseudo-observations and replaces 1.96 by the t
+quantile with the corresponding degrees of freedom:
+ˆµq ± t0.975, nq +2
+√
+˜vq /nq , ˜vq = (nq − 1)ˆvq + 3¯v nq + 2 . (EC.16)
+The positive floor used in the acquisition index is not applied to either interval. When all sampled
+answers to a question agree, ˆvq = 0 and the plug-in interval has zero width; these cases remain in
+the coverage calculation. Coverage is reported at budgets 1,000, 2,000, 4,000, and 8,000, about 15
+to 118 labels per question; the B = 8,000 runs use the same streams.
+Table EC.15 reports both intervals for the six policies of this configuration, all of which report
+the AI-augmented estimate. With the moderated t interval, coverage lies between 92.42% and
+94.76% for every policy and budget. TRD-UCB’s coverage is 93.11%, 93.82%, 93.76%, and 94.34%
+at the four budgets, against 94.32%, 93.77%, 94.60%, and 94.70% for Uniform and 94.74%, 94.57%,
+94.46%, and 94.76% for the Oracle. The plug-in interval covers less at small counts for every
+policy, including the Oracle, whose counts do not depend on the labels (88.41% at B = 1,000), and
+approaches the nominal level as the budget grows (93.76% for TRD-UCB and 94.35% for Uniform
+at B = 8,000). Two features of small samples produce this shortfall. At these counts the multiplier
+1.96 is below the t quantile, and zero-width plug-in intervals, almost all from binary questions
+whose sampled answers agree, make up 4.62% of TRD-UCB’s and 2.65% of Uniform’s intervals at
+B = 1,000. On the 43 non-binary questions, moderated t coverage lies between 94.49% and 95.75%
+for every policy and budget.
+Tables EC.16 and EC.17 report bias, MSE, and the coverage of both intervals in the terminal-
+count bins 3, 4–5, 6–9, 10–19, 20–39, 40–79, and ≥ 80 for TRD-UCB, Uniform, and StratPPI; every
+nonempty budget–bin cell is shown. For a pooled bin statistic m = ∑ r Sr / ∑ r Dr , where Dr is the
+number of questions in that bin and Sr is the sum of their outcomes, its Monte Carlo SE uses
+the replay-level influence (Sr − mDr )/ ¯D, retaining replays with no contributing questions. Signed
+biases can cancel across questions.
+For B ≥ 2,000, the shortfall from 95% concentrates in TRD-UCB’s lowest-count bin. At B =
+2,000, the bin with nq = 10–19 holds 4.45% of TRD-UCB’s question–replay observations and has
+Supplementary Appendix
+ec30 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.15 Twin baseline with 500 replays: empirical coverage (%) of nominal 95% intervals.
+Policy B = 1,000 B = 2,000 B = 4,000 B = 8,000
+Plug-in Moderated t Plug-in Moderated t Plug-in Moderated t Plug-in Moderated t
+Oracle 88.41 94.74 91.69 94.57 93.42 94.46 94.11 94.76
+TRD-UCB (Ours) 86.33 93.11 90.31 93.82 92.42 93.76 93.76 94.34
+TRD-TS 85.40 92.66 89.77 93.53 92.08 93.82 93.45 94.08
+StratPPI 84.26 92.42 89.38 93.49 92.20 93.57 93.70 94.24
+TRD-ε-Greedy 87.03 93.53 89.41 93.51 91.32 93.58 92.76 93.98
+Uniform (AI-aug.) 89.32 94.32 92.27 93.77 93.76 94.60 94.35 94.70
+Notes: The same 500 replays as Table EC.18; the B = 8,000 runs use the same streams. The plug-in interval is
+ˆµq ± 1.96
+√
+ˆvq /nq . The moderated t interval is ˆµq ± t0.975,nq +2
+√
+˜vq /nq with ˜vq = {(nq − 1)ˆvq + 3¯v}/(nq + 2), where ¯v
+is the cross-question mean of ˆvq at termination. Coverage Monte Carlo SEs are at most 0.17 percentage points.
+moderated t coverage of 73.21% (plug-in 36.11%, with zero estimated SE in 46.23% of these obser-
+vations). The lowest bins at B = 4,000 (nq = 20–39, 6.96% of observations) and B = 8,000 (nq =
+40–79, 9.01%) have moderated t coverage of 78.99% and 88.34%, and TRD-UCB’s other bins at
+these budgets have 94.38% to 96.80%. The lowest bin contains the questions with the smallest
+difficulty, which the Oracle also samples least, together with replays in which a question’s sampled
+answers varied less than usual. TRD-UCB’s index and the interval use the same fitted variance, so
+a small fitted variance both reduces further acquisitions and narrows the interval.
+Table EC.16 Twin baseline with 500 replays: diagnostics by terminal sample count, B = 1,000.
+Coverage % (SE)
+B Policy nq bin N Bias (SE) MSE Plug-in Moderated t Zero SE %
+1,000 TRD-UCB (Ours) 10–19 29,394 −9.480 (0.497) 6.947 84.80 (0.20) 92.58 (0.15) 5.34
+1,000 TRD-UCB (Ours) 20–39 4,606 40.189 (1.301) 10.827 96.09 (0.29) 96.44 (0.28) 0.00
+1,000 Uniform (AI-aug.) 10–19 34,000 −0.306 (0.482) 7.395 89.32 (0.16) 94.32 (0.12) 2.65
+1,000 StratPPI 6–9 10,138 −3.825 (1.017) 10.661 61.35 (0.43) 84.32 (0.32) 18.21
+1,000 StratPPI 10–19 15,538 −10.392 (0.614) 6.150 93.01 (0.21) 95.60 (0.17) 0.00
+1,000 StratPPI 20–39 8,324 12.856 (0.939) 7.763 95.84 (0.22) 96.35 (0.21) 0.00
+Notes: Every nonempty bin for TRD-UCB, Uniform, and StratPPI is shown. N counts question–replay
+observations, not independent replays. Bias and MSE use 10−3 units. Bias is the pooled signed error; MSE is the
+pooled squared error. Parenthesized SEs use replay-cluster ratio influences, including zero-contribution replays.
+Coverage is for the nominal 95% plug-in and moderated t intervals of Table EC.15; coverage SEs are percentage
+points. Zero SE % is the share of plug-in intervals with zero width.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec31
+Table EC.17 Twin baseline with 500 replays: diagnostics by terminal sample count, B = 2,000, 4,000, and 8,000.
+Coverage % (SE)
+B Policy nq bin N Bias (SE) MSE Plug-in Moderated t Zero SE %
+2,000 TRD-UCB (Ours) 10–19 1,512 −27.907 (2.085) 6.309 36.11 (1.15) 73.21 (1.09) 46.23
+2,000 TRD-UCB (Ours) 20–39 27,054 −3.764 (0.328) 3.175 92.10 (0.17) 94.38 (0.15) 0.00
+2,000 TRD-UCB (Ours) 40–79 5,434 19.817 (0.896) 4.991 96.49 (0.24) 96.80 (0.24) 0.00
+2,000 Uniform (AI-aug.) 20–39 34,000 −0.094 (0.330) 3.703 92.27 (0.14) 93.77 (0.13) 0.87
+2,000 StratPPI 10–19 7,049 2.192 (0.787) 4.410 72.10 (0.49) 86.88 (0.40) 11.19
+2,000 StratPPI 20–39 19,330 −6.168 (0.396) 3.263 93.12 (0.18) 94.91 (0.16) 0.00
+2,000 StratPPI 40–79 7,621 8.629 (0.700) 4.218 95.87 (0.24) 95.98 (0.23) 0.00
+4,000 TRD-UCB (Ours) 20–39 2,366 −8.792 (0.794) 1.655 71.17 (0.92) 78.99 (0.83) 13.57
+4,000 TRD-UCB (Ours) 40–79 25,490 −2.030 (0.257) 1.565 93.60 (0.15) 94.61 (0.14) 0.00
+4,000 TRD-UCB (Ours) ≥ 80 6,144 8.920 (0.576) 2.524 95.74 (0.26) 95.93 (0.25) 0.00
+4,000 Uniform (AI-aug.) 40–79 34,000 −0.026 (0.236) 1.829 93.76 (0.13) 94.60 (0.13) 0.18
+4,000 StratPPI 20–39 6,025 0.596 (0.563) 1.732 82.07 (0.50) 86.46 (0.44) 4.46
+4,000 StratPPI 40–79 20,330 −2.844 (0.286) 1.597 93.97 (0.16) 94.93 (0.15) 0.00
+4,000 StratPPI ≥ 80 7,645 5.074 (0.514) 2.256 95.45 (0.23) 95.57 (0.23) 0.00
+8,000 TRD-UCB (Ours) 40–79 3,063 −3.641 (0.425) 0.615 86.19 (0.64) 88.34 (0.59) 4.24
+8,000 TRD-UCB (Ours) ≥ 80 30,937 −0.025 (0.170) 0.868 94.51 (0.12) 94.94 (0.12) 0.00
+8,000 Uniform (AI-aug.) ≥ 80 34,000 0.033 (0.165) 0.915 94.35 (0.12) 94.70 (0.11) 0.01
+8,000 StratPPI 40–79 5,056 −1.242 (0.347) 0.665 88.84 (0.42) 90.59 (0.39) 1.21
+8,000 StratPPI ≥ 80 28,944 −0.085 (0.179) 0.880 94.55 (0.13) 94.88 (0.13) 0.00
+Notes: Every nonempty bin for TRD-UCB, Uniform, and StratPPI is shown. N counts question–replay
+observations, not independent replays. Bias and MSE use 10−3 units. Bias is the pooled signed error; MSE is the
+pooled squared error. Parenthesized SEs use replay-cluster ratio influences, including zero-contribution replays.
+Coverage is for the nominal 95% plug-in and moderated t intervals of Table EC.15; coverage SEs are percentage
+points. Zero SE % is the share of plug-in intervals with zero width.
+Supplementary Appendix
+ec32 Allocating Human Oversight in AI-Enabled Analytics
+EC.5. Robustness Checks
+This section collects the robustness checks, grouped by question: weights, costs, and difficulty that
+move together (Appendix EC.5.1), changes in the respondent distribution (Appendix EC.5.2), dis-
+joint task halves (Appendix EC.5.3), and the coefficient range (Appendix EC.5.4). The Twin checks
+use the 500 paired replay streams of the main comparison under the allocation rules of Section 4.1,
+including the TS adaptation in Appendix EC.3.1; all constants are those of the main comparison,
+and Uniform denotes Uniform (AI-augmented). These replays include only the AI-augmented poli-
+cies and the Oracle, not the two human-only methods. Appendices EC.4.4.2 and EC.4.5 use the
+same streams.
+The replays follow the Twin protocol of Section 5.1: each question’s available human–AI pairs
+are resampled with replacement, every policy starts with three initial labels per question, TRD-
+UCB uses the practical index of Eq. (13) with γ = 0.08 and ¯R = 2, and all final estimates refit the
+projected coefficient with all acquired labels. Each replay and question has its own stream of draws,
+shared across policies, budgets, and scenarios. We report weighted realized MSE separately from
+the allocation objective; Monte Carlo SEs use independent replays, and comparisons use paired
+differences with pointwise 95% Monte Carlo intervals, without a multiple-comparison adjustment.
+At B = 500 and 1,000, Uniform has slightly lower mean realized MSE than TRD-UCB, and
+both paired intervals include zero; at B = 2,000 and 4,000, TRD-UCB has lower mean MSE, with
+paired intervals that exclude zero. Within this configuration, TRD-UCB has lower mean MSE
+than StratPPI and TRD-TS at every budget, with paired intervals that exclude zero; it also has
+lower mean MSE than TRD-ε-Greedy at every budget except B = 1,000, where the paired interval
+includes zero.
+Tables EC.18 and EC.19 give the baseline outcomes and paired MSE contrasts.
+EC.5.1. Joint dependence of importance, cost, and difficulty
+Observed priorities and prices are not available, so these checks construct weights and costs that
+rise or fall with difficulty, first in the Synthetic design and then on the Twin pool.
+EC.5.1.1. Synthetic design The baseline Synthetic design uses equal weights and unit costs.
+In each replication, let rq ∈ [−1, 1] be the centered rank of Aq ; for each sign pair (sw, sc) ∈ {−1, +1}2
+we set wq = (1 + 0.75swrq )/Q and cq = 1 + 0.75scrq , so that weights average 1/Q as in the baseline
+and costs lie between 0.25 and 1.75. A control permutes the same rank grid independently for
+weights and costs. Policy constants are those of the main comparison, and each budget from 1,000
+to 4,000 is a separate run on the same 500 replications.
+Table EC.20 reports the gaps to the Oracle. Outside the boundary scenario (−, +) discussed
+below, TRD-UCB has the smallest expected-MSE gap among the implementable methods at every
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec33
+Table EC.18 Twin baseline with 500 replays: fitted-estimator error, allocation proxy, and bias.
+B Policy MSE (SE) Proxy (SE) Bias (SE)
+500 TRD-UCB (Ours) 14.980 (0.120) 13.807 (0.006) −3.626 (0.671)
+500 Uniform (AI-aug.) 14.942 (0.128) 14.633 (0.000) −0.094 (0.669)
+500 StratPPI 16.331 (0.140) 14.242 (0.015) −5.747 (0.695)
+500 TRD-TS 15.645 (0.131) 14.051 (0.010) −4.219 (0.689)
+500 TRD-ε-Greedy 16.137 (0.151) 15.676 (0.020) 0.391 (0.697)
+500 Oracle 13.574 (0.109) 13.121 (0.000) 0.303 (0.628)
+1,000 TRD-UCB (Ours) 7.472 (0.061) 6.799 (0.003) −2.752 (0.487)
+1,000 Uniform (AI-aug.) 7.395 (0.064) 7.237 (0.000) −0.306 (0.482)
+1,000 StratPPI 7.890 (0.063) 6.970 (0.005) −2.742 (0.492)
+1,000 TRD-TS 7.714 (0.064) 6.864 (0.004) −3.105 (0.490)
+1,000 TRD-ε-Greedy 7.465 (0.060) 6.949 (0.005) −2.635 (0.484)
+1,000 Oracle 6.686 (0.055) 6.549 (0.000) −0.111 (0.460)
+2,000 TRD-UCB (Ours) 3.605 (0.031) 3.343 (0.001) −1.069 (0.324)
+2,000 Uniform (AI-aug.) 3.703 (0.033) 3.611 (0.000) −0.094 (0.330)
+2,000 StratPPI 3.715 (0.032) 3.399 (0.002) −1.118 (0.332)
+2,000 TRD-TS 3.736 (0.033) 3.369 (0.002) −1.430 (0.330)
+2,000 TRD-ε-Greedy 3.749 (0.032) 3.392 (0.003) −1.177 (0.337)
+2,000 Oracle 3.361 (0.028) 3.274 (0.000) 0.129 (0.318)
+4,000 TRD-UCB (Ours) 1.744 (0.015) 1.656 (0.000) −0.522 (0.235)
+4,000 Uniform (AI-aug.) 1.829 (0.017) 1.800 (0.000) −0.026 (0.236)
+4,000 StratPPI 1.769 (0.014) 1.668 (0.000) −0.454 (0.230)
+4,000 TRD-TS 1.766 (0.015) 1.662 (0.001) −0.622 (0.234)
+4,000 TRD-ε-Greedy 1.886 (0.019) 1.694 (0.002) −0.832 (0.243)
+4,000 Oracle 1.680 (0.014) 1.637 (0.000) 0.107 (0.227)
+Notes: Each row uses 500 paired replays of the 68-question fixed pool with the parameters of Section 4.1
+(TRD-UCB γ = 0.08, StratPPI α = 0.5, TRD-TS ν0 = 2, TRD-ε-Greedy c = 5). MSE, proxy, and signed bias are in
+10−3 units, with Monte Carlo SEs across replays in parentheses. MSE averages squared question errors, the proxy
+averages Aq /nq , and bias averages signed errors. Table EC.15 reports interval coverage. Bold is the smallest
+non-Oracle mean MSE at each budget.
+Supplementary Appendix
+ec34 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.19 Paired realized-MSE contrasts at every budget of Table EC.18.
+B Contrast Mean difference Paired SE Pointwise 95% MC interval
+500 Uniform − TRD-UCB −0.038 0.079 [−0.194, 0.118]
+500 StratPPI − TRD-UCB 1.351 0.097 [1.161, 1.541]
+500 TRD-TS − TRD-UCB 0.665 0.064 [0.539, 0.790]
+500 TRD-ε-Greedy − TRD-UCB 1.158 0.114 [0.935, 1.380]
+1,000 Uniform − TRD-UCB −0.077 0.047 [−0.170, 0.015]
+1,000 StratPPI − TRD-UCB 0.418 0.041 [0.338, 0.497]
+1,000 TRD-TS − TRD-UCB 0.241 0.028 [0.186, 0.297]
+1,000 TRD-ε-Greedy − TRD-UCB −0.008 0.034 [−0.074, 0.059]
+2,000 Uniform − TRD-UCB 0.098 0.022 [0.055, 0.142]
+2,000 StratPPI − TRD-UCB 0.110 0.016 [0.079, 0.141]
+2,000 TRD-TS − TRD-UCB 0.131 0.016 [0.100, 0.162]
+2,000 TRD-ε-Greedy − TRD-UCB 0.144 0.017 [0.111, 0.178]
+4,000 Uniform − TRD-UCB 0.085 0.012 [0.062, 0.108]
+4,000 StratPPI − TRD-UCB 0.025 0.006 [0.012, 0.038]
+4,000 TRD-TS − TRD-UCB 0.022 0.005 [0.013, 0.031]
+4,000 TRD-ε-Greedy − TRD-UCB 0.141 0.013 [0.117, 0.166]
+Notes: Differences, SEs, and interval endpoints use 10−3 MSE units. Differences subtract TRD-UCB from the
+named comparator on each of the same 500 replays; positive values favor TRD-UCB. Intervals are pointwise normal
+Monte Carlo intervals.
+budget, and the smallest realized-MSE gap except at (+, +) and B = 1,000, where TRD-TS is
+lower by an unresolved margin. When importance rises and cost falls with difficulty, the gain
+over uniform allocation is largest: TRD-UCB’s realized MSE is about 60% below that of Uniform
+(AI-augmented).
+The scenario (−, +), in which harder questions are less important and more costly to label, is a
+boundary case. The ratio wq /cq then offsets the differences in Aq , the optimal shares are close to
+uniform, and Uniform (AI-augmented) is within about 1% of the Oracle. Learning the allocation
+has little to recover, while exploration still costs labels: TRD-UCB’s realized MSE exceeds that
+of Uniform (AI-augmented) by 7.2%, 2.5%, and 1.6% at B = 1,000, 2,000, and 3,000, and the
+difference is not resolved at B = 4,000. In managerial terms, when priorities and prices already
+steer validation away from the hardest tasks, uniform allocation is nearly optimal, and the cost of
+learning the allocation shrinks as the budget grows. In every scenario, TRD-UCB’s realized MSE
+is 35% to 74% below that of Traditional (human-only).
+EC.5.1.2. Twin data Let rq = 2(midrank(Aq ) − 1)/(Q − 1) − 1, using the baseline population
+difficulties. For each of the four sign pairs (sw, sc) ∈ {−1, +1}2, set
+wq = 1 + 0.75swrq , cq = 1 + 0.75scrq . (EC.17)
+Weights and costs have the same marginal spreads in every case, range from 0.25 to 1.75, and
+average one. Their rank correlations with A equal the selected signs; their Pearson correlations with
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec35
+Table EC.20 Synthetic weight–cost–difficulty dependence: gap (%) to the same-path Oracle, 500 paired
+replications per condition.
+Scenario B Traditional (human-only) TS-Neyman (human-only) Uniform (AI-aug.) StratPPI TRD-TS TRD-ε- Greedy TRD-UCB (Ours)
+Panel A. Expected MSE
+(+, +) 1,000 100.1 79.5 24.5 14.9 9.3 24.8 8.3
+2,000 100.3 73.1 24.7 7.7 4.9 6.7 3.3
+3,000 100.4 70.8 24.7 5.3 3.3 3.2 2.1
+4,000 100.4 69.5 24.7 4.1 2.5 1.9 1.5
+(+, −) 1,000 300.4 110.2 149.2 31.2 20.8 131.0 6.4
+2,000 306.6 96.3 153.1 18.6 12.3 36.6 3.6
+3,000 306.9 90.1 153.3 14.9 8.5 16.9 2.4
+4,000 306.9 86.8 153.3 13.0 6.5 9.7 1.8
+(−, +) 1,000 84.4 84.6 1.1 8.9 5.1 6.5 8.9
+2,000 84.6 81.0 1.1 5.4 2.7 3.1 3.7
+3,000 84.6 79.5 1.2 3.6 1.8 2.3 2.2
+4,000 84.6 78.8 1.2 2.7 1.4 1.6 1.5
+(−, −) 1,000 152.2 111.8 38.2 12.6 14.2 39.3 7.5
+2,000 152.4 100.9 38.3 6.1 7.7 9.2 3.4
+3,000 152.4 96.7 38.3 4.2 5.2 3.5 2.1
+4,000 152.4 94.6 38.3 3.2 4.0 1.9 1.6
+Permuted 1,000 153.4 95.0 51.8 17.2 13.5 47.9 8.0
+2,000 154.1 85.5 52.3 9.0 7.4 12.3 3.5
+3,000 154.1 81.8 52.3 6.5 5.0 5.3 2.2
+4,000 154.1 79.9 52.3 5.3 3.8 3.0 1.6
+Panel B. Realized MSE
+(+, +) 1,000 81.9 62.9 24.9 15.3 8.0 26.0 8.7
+2,000 88.8 63.4 24.6 8.2 4.9 6.9 3.0
+3,000 91.4 65.6 24.7 6.0 3.2 2.8 2.0
+4,000 93.2 63.8 24.3 3.5 2.3 2.1 1.6
+(+, −) 1,000 262.6 92.7 149.0 30.5 18.1 131.1 4.9
+2,000 285.0 88.3 154.0 18.6 11.7 37.2 3.2
+3,000 291.8 84.4 155.2 15.5 8.0 17.0 2.3
+4,000 296.2 83.1 154.9 13.0 6.1 8.6 1.5
+(−, +) 1,000 67.8 68.2 1.0 8.9 5.4 7.4 8.3
+2,000 75.1 70.3 1.3 6.3 2.3 3.6 3.9
+3,000 76.5 72.8 1.2 4.6 2.4 2.9 2.9
+4,000 79.6 73.9 1.4 2.9 1.4 1.8 1.6
+(−, −) 1,000 128.0 92.1 37.3 11.9 12.5 39.7 6.4
+2,000 139.7 91.6 38.7 6.4 7.8 9.1 4.0
+3,000 142.5 90.1 39.1 4.1 5.1 3.6 2.4
+4,000 143.4 89.3 37.4 2.6 3.3 2.0 1.3
+Permuted 1,000 129.0 78.0 50.6 17.4 11.9 47.2 8.1
+2,000 138.2 76.1 50.6 8.3 6.1 11.4 2.9
+3,000 142.1 75.8 51.2 6.7 5.0 5.9 2.6
+4,000 144.6 74.5 50.6 5.2 3.5 3.0 1.7
+Notes: Scenarios are defined in Appendix EC.5.1.1. Expected MSE uses Aq for AI-augmented outputs and Var(Yq )
+for human-only outputs. Bold marks the smallest gap among the implementable methods.
+Supplementary Appendix
+ec36 Allocating Human Oversight in AI-Enabled Analytics
+A are those signs times 0.940, and their mutual correlation is swsc. A control randomly permutes
+the same rank grid, independently for weights and costs; its realized Pearson correlations (w, A),
+(c, A), and (w, c) are 0.154, −0.047, and 0.105 (rank correlations 0.178, −0.008, and 0.105). These
+are constructed decision scenarios, not observed importance measures or prices.
+At budgets 1,000 and 2,000, the comparison with Uniform depends on the joint structure. TRD-
+UCB has lower MSE when high difficulty accompanies higher importance and lower cost, when both
+importance and cost decrease with difficulty, and in the independently permuted control. When
+importance decreases but cost increases with difficulty, Uniform has lower MSE at both budgets.
+When both increase with difficulty, Uniform has lower MSE at B = 1,000, and the paired difference
+at B = 2,000 is unresolved. On the allocation objective, TRD-UCB is closest to the Oracle among
+the non-Oracle policies in this six-method configuration in every scenario and budget. In the two
+scenarios where Uniform has lower realized MSE, its realized error is within 8% of the Oracle’s.
+When importance falls and cost rises with difficulty, wq /cq falls as Aq rises, and Uniform’s realized
+error is 3.6–4.1% above the Oracle’s. When both rise, it is 7.3–7.9% above. When importance
+rises and cost falls with difficulty, TRD-UCB’s realized error is 36.5% and 39.8% below Uniform’s
+at B = 1,000 and 2,000. With each policy’s final counts kept and the labels redrawn, TRD-UCB
+has lower realized MSE than Uniform in every joint scenario at both budgets, by 1.2% to 41.8%,
+including 1.2–1.6% when importance falls and cost rises with difficulty and 4.0–5.6% when both
+rise.
+Table EC.21 reports all five joint scenarios, with paired Uniform-minus-TRD-UCB differences
+and their Monte Carlo uncertainty.
+EC.5.2. Changes in the respondent distribution
+Two checks change which respondents the policies sample while keeping the 68 questions: a
+reweighting of the respondent sampling distribution, and a restriction to half of the respondents.
+EC.5.2.1. Controlled change in the respondent sampling distribution We construct
+two shifts without using human labels to choose respondent weights. Let gi be respondent i’s mean
+available AI prediction and ui = (midrank(gi) − 0.5)/2,058. Set respondent weight ωi = exp(ηui),
+for η = − log 4 and + log 4, then normalize these weights among the available paired respondents
+within each question. Both shifts retain the original support, with respondent density ratios at
+most four to one. Sampling probabilities, target human means, known AI means, and population
+difficulties all use the shifted law. Parameters, initialization, and budgets are unchanged, and no
+policy is retuned for either shift.
+The downward and upward tilts change question means by an average absolute 0.015 and 0.013,
+respectively, with maximum absolute changes 0.075 and 0.070. The minimum effective-pool-size
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec37
+Table EC.21 Joint dependence of importance weights, label costs, and rectification difficulty (500 Twin
+replays).
+Scenario B Oracle TRD-UCB StratPPI Uniform (AI-aug.)
+Uniform − TRD-UCB (SE)
+95% MC interval
+(+, +) 1,000 8.651 (0.078) 9.721 (0.090) 10.125 (0.098) 9.283 (0.093)
+−0.438 (0.065)
+[−0.566, −0.309]
+(+, +) 2,000 4.317 (0.042) 4.707 (0.048) 4.822 (0.048) 4.656 (0.048)
+−0.051 (0.032)
+[−0.114, 0.013]
+(+, −) 1,000 5.338 (0.043) 5.937 (0.050) 7.307 (0.078) 9.351 (0.094)
+3.414 (0.083)
+[3.251, 3.576]
+(+, −) 2,000 2.654 (0.022) 2.813 (0.025) 3.129 (0.033) 4.670 (0.048)
+1.857 (0.043)
+[1.772, 1.941]
+(−, +) 1,000 5.295 (0.043) 5.760 (0.042) 6.063 (0.044) 5.484 (0.042)
+−0.276 (0.031)
+[−0.337, −0.215]
+(−, +) 2,000 2.634 (0.022) 2.863 (0.023) 2.970 (0.024) 2.741 (0.021)
+−0.122 (0.016)
+[−0.153, −0.091]
+(−, −) 1,000 5.035 (0.040) 5.396 (0.039) 5.863 (0.044) 5.514 (0.042)
+0.118 (0.026)
+[0.066, 0.169]
+(−, −) 2,000 2.515 (0.021) 2.656 (0.021) 2.761 (0.022) 2.751 (0.021)
+0.095 (0.014)
+[0.068, 0.121]
+Permuted control 1,000 6.195 (0.055) 6.888 (0.061) 7.570 (0.069) 7.755 (0.077)
+0.867 (0.059)
+[0.750, 0.983]
+Permuted control 2,000 3.086 (0.028) 3.298 (0.032) 3.470 (0.034) 3.869 (0.039)
+0.571 (0.030)
+[0.511, 0.630]
+Notes: Let rq be the centered difficulty rank in [−1, 1]. The four sign cases use wq = 1 + 0.75sw rq and
+cq = 1 + 0.75scrq . The control independently permutes the same rank grid for weights and costs, preserving their
+marginal spreads. Each condition uses 500 paired replays with the parameters of Section 4.1. MSE is
+∑
+q wq (ˆµq − µq )2/ ∑ q wq , averaged over replays, in 10−3 units; parentheses give Monte Carlo SEs. The final column
+gives Uniform minus TRD-UCB, its paired SE, and its pointwise 95% normal Monte Carlo interval; positive
+differences favor TRD-UCB. Bold marks the smallest non-Oracle mean MSE.
+Supplementary Appendix
+ec38 Allocating Human Oversight in AI-Enabled Analytics
+fractions, (∑ i p2 iq )−1/Nq , are 0.842 and 0.860; difficulty-rank correlations with baseline are 0.995
+and 0.991. These diagnostics show a change in respondent mix while also making clear that the
+difficulty ordering changes little.
+On the allocation objective, TRD-UCB is closest to the Oracle among the non-Oracle policies in
+this six-method configuration under both tilts at both budgets, with gaps of 2.0% to 4.0%, against
+2.8% to 4.8% for TRD-TS and 9.5% to 11.4% for Uniform. At B = 1,000, Uniform has lower MSE
+under the downward tilt, while the upward-tilt paired difference is unresolved. At B = 2,000, TRD-
+UCB has lower MSE under both tilts. Both tilts leave the Oracle’s advantage over Uniform near
+its baseline size, so the results repeat the unshifted pattern; with each policy’s final counts kept
+and the labels redrawn, TRD-UCB has lower realized MSE than Uniform under both tilts at both
+budgets, by 5.5% to 7.9%. Moderated t coverage under both tilts is within 0.83 percentage points
+of the unshifted values for TRD-UCB and for Uniform. This is a controlled distribution-shift stress
+test within one observed dataset.
+Table EC.22 reports both shifted distributions at both budgets.
+Table EC.22 Controlled changes in the respondent sampling distribution (500 Twin replays).
+Scenario B Oracle TRD-UCB StratPPI Uniform (AI-aug.)
+Uniform − TRD-UCB (SE)
+95% MC interval
+η = − log 4 1,000 6.975 (0.056) 7.722 (0.065) 8.151 (0.067) 7.579 (0.067)
+−0.143 (0.047)
+[−0.234, −0.051]
+η = − log 4 2,000 3.418 (0.028) 3.679 (0.033) 3.795 (0.034) 3.742 (0.034)
+0.063 (0.023)
+[0.018, 0.109]
+η = + log 4 1,000 6.555 (0.055) 7.222 (0.064) 7.554 (0.065) 7.265 (0.069)
+0.043 (0.047)
+[−0.048, 0.134]
+η = + log 4 2,000 3.187 (0.025) 3.419 (0.029) 3.509 (0.030) 3.545 (0.032)
+0.126 (0.024)
+[0.079, 0.173]
+Notes: Respondent probabilities are proportional to exp(ηui), where ui ranks the respondent’s mean available AI
+prediction; human outcomes are not used in the tilt. Sampling, human targets, known AI means, and Oracle
+difficulties use the same shifted law. All empirical support is retained. Each condition uses 500 paired replays with
+the parameters of Section 4.1; values are 10−3 MSE units with Monte Carlo SEs in parentheses. The final column
+gives Uniform minus TRD-UCB with its paired SE and pointwise 95% interval; positive differences favor
+TRD-UCB. Bold marks the smallest non-Oracle mean MSE.
+EC.5.2.2. Labels from half of the respondents We examine the effect of limiting which
+Twin respondents can be acquired. The analysis uses the 500 paired streams of Section 5.1 and
+evaluates the same 68 question means defined from the full pool.
+Table EC.23 compares two acquisition frames for TRD-UCB while keeping the target fixed at
+the full-pool means: the full frame samples from all 2,058 respondents, whereas the partial frame
+samples only from a fixed random half of 1,029 respondents, both with replacement within question.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec39
+The partial-frame-minus-full-frame mean MSE differences are approximately 0.00, 0.04, 0.05, and
+0.07 (×10−3) at budgets 1,000 to 4,000; only the last difference, about 4% of the error, has a
+paired interval that excludes zero. The difference is resolved only at the largest budget because
+the half frame’s question means differ from the full-pool targets: with many labels from the half
+frame, the estimate converges to a value whose squared difference from the full-pool mean averages
+0.081 (×10−3) per question under any allocation rule, about 1% of TRD-UCB’s realized MSE
+at B = 1,000 (7.47) and about 5% at B = 4,000 (1.74). Restricting acquisitions to half of the
+respondents therefore has at most a small effect on accuracy in this fixed population.
+Table EC.23 TRD-UCB realized MSE under the two acquisition frames (×10−3 per question), evaluated
+against the same full-pool target.
+B Half frame (1,029) Full frame (2,058) Paired difference Paired 95% interval
+1,000 7.472 7.472 0.000 [−0.173, 0.173]
+2,000 3.643 3.605 0.038 [−0.054, 0.129]
+3,000 2.406 2.353 0.053 [−0.006, 0.112]
+4,000 1.814 1.744 0.070 [0.027, 0.113]
+Notes: Differences are partial minus full frame; intervals are pointwise normal Monte Carlo intervals from 500 paired
+streams. Both frames sample with replacement within question; the eligible rows of the partial frame belong to a
+fixed half of the respondents, and the target and the pool AI mean are those of the full pool.
+EC.5.3. Disjoint task halves
+Each deployment learns its question difficulties from the labels it buys. Table EC.24 splits the 68
+questions by task type into two disjoint halves of 34 questions, runs each half as its own deployment
+with γ = 0.08 unchanged, and halves the budgets so that labels per question match the baseline.
+TRD-UCB’s allocation-objective gaps range from 0.7% to 5.2%, compared with 7.1% to 10.5%
+for Uniform. At a half-pool budget of 500, Uniform has lower realized error on half A and the
+comparison on half B is unresolved. At 1,000, TRD-UCB has lower realized error on half B and the
+comparison on half A is unresolved; at 2,000, TRD-UCB has lower realized error on both halves.
+These statements use the displayed pointwise paired intervals and illustrate the budget dependence
+of realized gains. A half-pool budget gives the same labels per question as a full-pool budget twice
+as large, so the half-pool budget 500, about 15 labels per question, matches the full-pool B = 1,000,
+where Uniform also has the lower mean realized MSE. Half A contains 17 of the 20 binary questions
+with human-response variance above 0.15, which carry most of TRD-UCB’s excess. With each
+policy’s final counts kept and the labels redrawn, TRD-UCB has lower realized MSE than Uniform
+on both halves at every displayed budget, by 5.0% to 7.9%. The parameters are not retuned by
+half.
+Supplementary Appendix
+ec40 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.24 Task-split check: disjoint task-type halves of the Twin pool.
+Half B Oracle TRD-UCB StratPPI Uniform (AI-aug.) Uniform − TRD-UCB (SE) [95% MC] Objective gap (%)
+Realized MSE TRD-UCB Uniform (AI-aug.)
+A 500 7.863 9.094 9.247 8.666 −0.429 (0.081) [−0.587, −0.270] 5.2 9.8
+A 1,000 3.954 4.419 4.450 4.384 −0.036 (0.040) [−0.114, 0.042] 2.9 10.5
+A 2,000 2.010 2.111 2.120 2.180 0.070 (0.020) [0.031, 0.108] 1.5 10.2
+B 500 5.617 6.046 6.533 6.036 −0.010 (0.045) [−0.099, 0.078] 2.2 7.5
+B 1,000 2.816 2.925 3.023 3.003 0.077 (0.025) [0.028, 0.127] 1.3 7.1
+B 2,000 1.382 1.417 1.447 1.476 0.059 (0.012) [0.036, 0.082] 0.7 7.2
+Notes: Half A contains 34 questions from 6 task types (Probability Matching vs Maximizing, Nonseparability of
+Risks and Benefits, Anchoring, Abs vs Rel Savings, Framing Problem, Outcome Bias); half B contains 34 questions
+from the other 8 task types (False Consensus, Less is More, Conjunction (Linda), WTA/WTP – Thaler Problem,
+Allais Problem, Myside Bias, Denominator Neglect, Omission Bias). Each half is run as its own deployment with
+the parameters of Section 4.1 unchanged, K = 3, wq = cq = 1, and 500 paired replays in which each question draws
+the same observations as in the full-pool replays; budgets are halved relative to the corresponding full-pool
+comparison. Both halves come from the pool that supplied the Twin tuning replays. The TRD-UCB multiplier
+γ = 0.08 is also the choice on the Synthetic tuning design alone (Table EC.2); StratPPI (α = 0.5), TRD-TS, and
+TRD-ε-Greedy use the constants of the main comparison, which were chosen with both environments. Realized
+MSE and paired differences are in 10−3 units; positive differences favor TRD-UCB. Objective gap is the relative gap
+of the allocation objective to the same-stream Oracle.
+EC.5.4. Twin coefficient range and finite-sample error
+The allocation benchmark uses the minimum residual variance within the chosen coefficient interval.
+This appendix examines the Twin coefficient distribution and the sensitivity of the results to a
+wider or unrestricted range. By Appendix EC.2.4, any fixed interval [a, b] keeps the O(ln B/B 2)
+guarantee relative to its own oracle difficulty A[a,b] q , so the [0, 2] rule below is covered by the theory.
+A wider interval can only lower the oracle objective; the price is a larger range bound in the
+confidence radius and noisier fitted coefficients at small counts. The unrestricted rule has no fixed
+bounded interval and lies outside this result; we include it as an empirical reference. In the fixed-
+pool diagnostics, λ∗ q is the coefficient projected onto [0, 1], and unrestricted slopes are reported
+separately.
+Tables EC.25–EC.26 summarize the full available pool for each of the 68 questions, using finite-
+pool population variances and covariances with denominator Nq , matching the with-replacement
+sampling law. Among the 47 questions with nonconstant AI predictions, the unrestricted coefficients
+range from −0.30 to 0.72: five are negative and none exceeds one. Correlation and the unrestricted
+coefficient are undefined for the remaining 21 questions and are reported as NA. Table EC.27
+compares the population rectification difficulties and continuous Neyman shares with and without
+the restriction to [0, 1]. For the five negative slopes, the [0, 1] optimum is zero; for the 21 constant
+predictors, every coefficient gives the same residual variance.
+Across all 68 questions, the restriction increases the continuous Oracle objective by 0.013% at
+any fixed budget. The largest change in a normalized Oracle share is 0.003 percentage points;
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec41
+Table EC.25 Full-pool Twin question diagnostics (part 1 of 2).
+Question Nq Var(Y ) Var(S) Corr(Y, S) λu λ∗ Aq
+Denominator neglect 2058 0.2352 0.1343 -0.0425 -0.0562 0.0000 0.2352
+False Cons. self 1 2058 0.1056 0.1277 0.5353 0.4868 0.4868 0.0753
+False Cons. self 10 2058 0.0920 0.0344 0.0570 0.0932 0.0932 0.0917
+False Cons. self 2 2058 0.0829 0.0657 0.5241 0.5885 0.5885 0.0601
+False Cons. self 3 2058 0.1030 0.0793 0.5636 0.6425 0.6425 0.0703
+False Cons. self 4 2058 0.1061 0.1790 0.5327 0.4101 0.4101 0.0760
+False Cons. self 5 2058 0.0627 0.0974 0.2927 0.2349 0.2349 0.0574
+False Cons. self 6 2058 0.1168 0.1071 0.5809 0.6067 0.6067 0.0774
+False Cons. self 7 2058 0.0732 0.0533 0.4149 0.4863 0.4863 0.0606
+False Cons. self 8 2058 0.1009 0.1210 0.4622 0.4219 0.4219 0.0793
+False Cons. self 9 2058 0.1270 0.1175 0.5285 0.5495 0.5495 0.0915
+Omission bias 2058 0.1065 0.0112 0.1283 0.3950 0.3950 0.1047
+Q157 1003 0.0594 0.0034 -0.0726 -0.3041 0.0000 0.0594
+Q158 1055 0.0580 0.0861 0.0186 0.0153 0.0153 0.0579
+Q159 1 1029 0.0450 0.0100 0.0433 0.0920 0.0920 0.0450
+Q159 2 1029 0.0537 0.0099 0.0876 0.2036 0.2036 0.0532
+Q159 3 1029 0.0349 0.0091 0.0367 0.0720 0.0720 0.0348
+Q160 1 1029 0.0444 0.0067 -0.0444 -0.1148 0.0000 0.0444
+Q160 2 1029 0.0532 0.0092 -0.0125 -0.0299 0.0000 0.0532
+Q160 3 1029 0.0543 0.0397 0.0303 0.0354 0.0354 0.0542
+Q161 1052 0.0294 0.0003 0.0041 0.0440 0.0440 0.0294
+Q162 1006 0.0524 0.0002 0.0436 0.6751 0.6751 0.0523
+Q163 1002 0.1610 0.0000 NA NA 0.0000 0.1610
+Q165 1056 0.1506 0.1383 0.0242 0.0252 0.0252 0.1505
+Q167 1049 0.0531 0.0000 NA NA 0.0000 0.0531
+Q169 1009 0.2151 0.0000 NA NA 0.0000 0.2151
+Q171 735 0.0964 0.0326 0.0874 0.1502 0.1502 0.0957
+Q172 672 0.1318 0.0389 0.0698 0.1285 0.1285 0.1312
+Q173 651 0.1205 0.0417 0.0282 0.0479 0.0479 0.1204
+Q174 735 0.0860 0.0275 0.2994 0.5291 0.5291 0.0783
+Q175 672 0.0734 0.0198 0.1395 0.2688 0.2688 0.0720
+Q176 651 0.0691 0.0176 0.1974 0.3905 0.3905 0.0664
+Q177 735 0.0833 0.0118 0.2700 0.7160 0.7160 0.0772
+Q178 672 0.0762 0.0123 0.2484 0.6193 0.6193 0.0715
+Notes: Each row uses all available scaled human–AI pairs for the question. Population variances and covariances use
+denominator Nq , matching with-replacement sampling from the empirical pool. λu = Cov(Y, S)/Var(S),
+λ∗ = Π[0,1](λu), and Aq = Var(Y − λ∗S). For constant S, the correlation and unrestricted slope are undefined (NA);
+the coefficient is set to zero. These are fixed-pool quantities, not adaptive sample estimates. Here λ∗ minimizes
+residual variance within [0, 1], including boundary optima and constant predictors.
+Supplementary Appendix
+ec42 Allocating Human Oversight in AI-Enabled Analytics
+Table EC.26 Full-pool Twin question diagnostics (part 2 of 2).
+Question Nq Var(Y ) Var(S) Corr(Y, S) λu λ∗ Aq
+Q179 651 0.0701 0.0100 0.2204 0.5836 0.5836 0.0667
+Q183 1031 0.1987 0.0453 0.0266 0.0557 0.0557 0.1986
+Q184 1027 0.2064 0.1716 0.0010 0.0011 0.0011 0.2064
+Q189 712 0.0487 0.0053 0.1792 0.5442 0.5442 0.0471
+Q190 673 0.0913 0.0179 0.0281 0.0633 0.0633 0.0912
+Q191 673 0.0243 0.0001 0.0225 0.3333 0.3333 0.0242
+Q192 1051 0.2316 0.0000 NA NA 0.0000 0.2316
+Q193 1007 0.2350 0.0000 NA NA 0.0000 0.2350
+Q194 1015 0.0668 0.0233 0.2083 0.3526 0.3526 0.0639
+Q195 1043 0.0605 0.0242 0.1324 0.2093 0.2093 0.0594
+Q198 1 1032 0.0723 0.0000 NA NA 0.0000 0.0723
+Q198 10 1032 0.2062 0.0000 NA NA 0.0000 0.2062
+Q198 2 1032 0.1130 0.0000 NA NA 0.0000 0.1130
+Q198 3 1032 0.1759 0.0000 NA NA 0.0000 0.1759
+Q198 4 1032 0.1644 0.0000 NA NA 0.0000 0.1644
+Q198 5 1032 0.1632 0.0000 NA NA 0.0000 0.1632
+Q198 6 1032 0.1875 0.0000 NA NA 0.0000 0.1875
+Q198 7 1032 0.1932 0.0000 NA NA 0.0000 0.1932
+Q198 8 1032 0.2105 0.0000 NA NA 0.0000 0.2105
+Q198 9 1032 0.2196 0.0000 NA NA 0.0000 0.2196
+Q203 1 1026 0.0384 0.0000 NA NA 0.0000 0.0384
+Q203 2 1026 0.1157 0.0000 NA NA 0.0000 0.1157
+Q203 3 1026 0.2248 0.0000 NA NA 0.0000 0.2248
+Q203 4 1026 0.1539 0.0000 NA NA 0.0000 0.1539
+Q203 5 1026 0.2339 0.0000 NA NA 0.0000 0.2339
+Q203 6 1026 0.2385 0.0000 NA NA 0.0000 0.2385
+nonseparability ris 1 2058 0.0611 0.0024 -0.0125 -0.0629 0.0000 0.0611
+nonseparability ris 2 2058 0.0406 0.0052 0.0746 0.2082 0.2082 0.0404
+nonseparability ris 3 2058 0.0383 0.0043 0.0833 0.2472 0.2472 0.0380
+nonseparability ris 4 2058 0.0365 0.0052 0.0816 0.2167 0.2167 0.0362
+nonseparabilty bene 1 2058 0.0252 0.0105 0.1668 0.2583 0.2583 0.0245
+nonseparabilty bene 2 2058 0.0604 0.0062 0.0961 0.2992 0.2992 0.0599
+nonseparabilty bene 3 2058 0.0767 0.0107 0.0662 0.1770 0.1770 0.0763
+nonseparabilty bene 4 2058 0.0730 0.0094 0.0926 0.2574 0.2574 0.0723
+Notes: Each row uses all available scaled human–AI pairs for the question. Population variances and covariances use
+denominator Nq , matching with-replacement sampling from the empirical pool. λu = Cov(Y, S)/Var(S),
+λ∗ = Π[0,1](λu), and Aq = Var(Y − λ∗S). For constant S, the correlation and unrestricted slope are undefined (NA);
+the coefficient is set to zero. These are fixed-pool quantities, not adaptive sample estimates. Here λ∗ minimizes
+residual variance within [0, 1], including boundary optima and constant predictors.
+Supplementary Appendix
+Allocating Human Oversight in AI-Enabled Analytics ec43
+Table EC.27 Effect of restricting the population coefficient on the five affected Twin questions.
+Question λu Au q Aq Increase (%) 100(pq − pu q )
+Denominator neglect -0.0562 0.2348 0.2352 0.1807 0.0019
+Q157 -0.3041 0.0591 0.0594 0.5304 0.0030
+Q160 1 -0.1148 0.0443 0.0444 0.1979 0.0009
+Q160 2 -0.0299 0.0532 0.0532 0.0155 0.0000
+nonseparability ris 1 -0.0629 0.0611 0.0611 0.0155 0.0000
+Notes: Au q minimizes the residual variance over unrestricted coefficients; Aq restricts coefficients to [0, 1]. Increase is
+100(Aq /Au q − 1). For wq = cq = 1, pq ∝ √ Aq and pu q ∝ √Auq are normalized continuous Neyman shares. No
+identifiable slope exceeds one. Constant-prediction questions have Aq = Au q = Var(Y ) and are omitted; share
+normalization also affects other questions.
+the total variation between the share vectors is 0.006%. These full-pool calculations isolate the
+correction-class restriction; they do not measure online estimation effects in Table EC.28.
+For question q, the corrected mean is ˆµq (λ) = ¯Yq + λ(µS,q − ¯Sq ), where µS,q is the mean AI
+prediction over the target pool. At λ = 0 the output is the human-label sample mean, with no
+AI correction; at λ = 1 it applies the full unit-weight prediction-powered correction. A negative
+unrestricted coefficient describes an inverse signal that can be used by an interval containing
+negative values. Likewise, an unrestricted coefficient above one motivates a larger upper bound
+(Appendix EC.2.4); either choice changes the coefficient class and its oracle difficulty.
+We compare three TRD-UCB policies that use the same coefficient rule for both residual-based
+acquisition and final estimation: projection of the sample covariance-to-predictor-variance ratio
+onto [0, 1], projection onto [0, 2], and no projection. A predictor variance at or below 10−12 sets the
+coefficient to zero under all three rules. The Oracle retains the fitted [0, 1] output rule as a fixed
+reference. Table EC.28 reports the mean, over 500 paired Twin replays, of the sum of question-level
+squared errors at four checkpoints of the same paths, B = 1,000 to 4,000. Parentheses give each
+policy’s percentage gap relative to the Oracle mean at that budget.
+Table EC.28 Twin sum of question-level realized MSE (×10−2) across budgets for three coefficient ranges, 500
+paired replays. Gap to Oracle (%) in parentheses.
+B Oracle TRD-UCB [0, 1] TRD-UCB [0, 2] TRD-UCB unrestricted
+1,000 45.46 50.81 (11.8%) 51.34 (12.9%) 52.19 (14.8%)
+2,000 22.86 24.51 (7.3%) 24.61 (7.7%) 24.80 (8.5%)
+3,000 15.22 16.00 (5.2%) 16.03 (5.4%) 16.12 (5.9%)
+4,000 11.43 11.86 (3.8%) 11.88 (3.9%) 11.92 (4.3%)
+Notes: All three rules use the same coefficient for acquisition and final estimation; the Oracle uses the fitted [0, 1]
+output. Bold marks the lowest mean in each row.
+The [0, 1] TRD-UCB policy has the lowest realized MSE among the three TRD-UCB ranges at
+every reported budget, and the paired 95% intervals for its differences from the other two ranges
+Supplementary Appendix
+ec44 Allocating Human Oversight in AI-Enabled Analytics
+exclude zero at every reported budget. At B = 1,000 the Oracle gaps are 11.8%, 12.9%, and 14.8%
+for the [0, 1], [0, 2], and unrestricted rules; at B = 4,000 they are 3.8%, 3.9%, and 4.3%. More labels
+narrow the separation among the TRD-UCB rules, while the [0, 1] range retains the lowest realized
+error in this replay.
+Sample ratios can fall outside [0, 1] even when the unrestricted population slope lies inside it;
+projection cannot move them farther from λ∗ q , and the observations behind them remain in the
+estimates. At budget B = 500 on the [0, 1] TRD-UCB acquisition paths, the 500 × 68 = 34,000
+question-by-replay coefficient fits have 18.3% negative ratios, 8.8% ratios above one, and 44.5%
+zero sample predictor variances. These are checkpoint proportions, not proportions at the three-
+label initialization. These fits reflect sampling fluctuation as well as the five negative unrestricted
+population slopes. The same fitted coefficient enters both the final mean correction and the recti-
+fication difficulty that guides later acquisitions, so the range comparison evaluates estimation and
+allocation together. It supports the [0, 1] range in this pool.

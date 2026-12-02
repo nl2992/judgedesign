@@ -1,0 +1,1618 @@
+Active Multiple-Prediction-Powered Inference
+Nicholas Peter Brawand
+The MITRE Corporation
+nbrawand@mitre.org
+Nima Leclerc
+The MITRE Corporation
+nleclerc@mitre.org
+Ant Ngo
+The MITRE Corporation
+ango@mitre.org
+Matthew Peterson
+The MITRE Corporation
+mpeterson@mitre.org
+Sriram Vishwanath
+The MITRE Corporation
+Georgia Institute of Technology
+sriram@ece.gatech.edu
+Laith Alhussein
+The MITRE Corporation
+lalhussein@mitre.org
+Ben Wellner
+The MITRE Corporation
+wellner@mitre.org
+Abstract
+The growing use of artificial intelligence (AI) in science and industry is increasing
+the need for human labels and evaluation. Prediction-powered inference (PPI) can
+reduce labeling requirements by incorporating model predictions, but predictors
+differ in both accuracy and query cost, creating a joint challenge of allocating
+labeling resources. Standard formulations of PPI and active statistical inference
+(ASI) focus on a single predictor. We propose Active Multiple-Prediction-Powered
+Inference (AM-PPI), which routes each instance to a cost-appropriate predictor
+subset, samples gold-standard labels in proportion to the residual uncertainty of the
+subset, and reweights predictions to minimize estimator variance, all under a single
+deployment-time budget. We establish unbiasedness and asymptotic normality,
+yielding asymptotically valid confidence intervals (CIs). Experiments on synthetic
+regression, clinical consistency monitoring, adult income, and bank marketing
+show that AM-PPI can produce narrower CIs than single-predictor baselines with
+gains varying across predictor costs, error patterns, and labeling budgets.
+1 Introduction
+As AI systems become more capable and more deeply integrated into our economy, many tasks will be
+automated, and the value of human labor will continue to shift toward directing and verifying system
+outputs. Already, the volume of output from these systems far exceeds the capacity of humanity to
+verify all that is produced. This growing need calls for methods that increase the efficiency of our
+efforts to steer, measure, and verify AI systems. In scientific studies, industrial applications, and AI
+evaluations, measuring and verifying often requires reliable population-level inference despite limited
+access to gold-standard labels. In the case of AI evaluation, the parameter of interest can be system
+performance estimated from a sample of system outputs labeled by a human or a large language model
+(LLM). For example, Keyes et al. [2025] describe a practical AI monitoring framework deployed at
+Stanford Health Care. In this setting, distribution shifts can degrade the performance of deployed
+clinical models [Finlayson et al., 2021, Park et al., 2021], while limited access to labels poses a key
+challenge for statistically valid monitoring [Dolin et al., 2025].
+The common inference challenge is that collecting gold-standard labels can be costly and slow.
+Classical inference from a small labeled sample yields wide CIs. At the same time, AI predictions
+Preprint.
+arXiv:2605.08429v2  [stat.ML]  27 Nov 2026
+are abundant but potentially biased. Prediction-powered inference (PPI) [Angelopoulos et al., 2023a]
+bridges this gap by combining a small labeled dataset with a large set of AI predictions to produce
+valid CIs that are tighter than classical inference alone. Extensions of PPI are covered in Section 2.
+These methods sample uniformly overall or within predetermined strata.
+Active statistical inference (ASI) [Zrnic and Candès, 2024a] introduced a complementary idea: rather
+than sampling labels uniformly, allocate the labeling budget to instances where the predictor is most
+uncertain, thereby reducing the width of CIs while making the best use of human labeling efforts
+in an online setting. Robust ASI [Li et al., 2025] improved the efficiency of the active sampling
+algorithm when uncertainty estimates are poorly calibrated, but both methods are restricted to a single
+predictor and rely on model uncertainty to function. Prediction pipelines may offer several models
+with different query costs and strengths, such as a compact model, a larger model, and models trained
+on complementary feature panels. Furthermore, these models may be poorly calibrated, making their
+uncertainty estimates unreliable. For example, clinical consistency monitoring can use LLMs of
+different types, including encoders and decoders with varying strengths and costs. Neither PPI nor
+ASI can exploit this structure.
+We propose Active Multiple-Prediction-Powered Inference (AM-PPI), which jointly optimizes three
+coupled decisions under a unified budget constraint that accounts for predictor quality, query costs,
+and labeling costs. AM-PPI determines (1) which subset of predictors to query for each instance;
+(2) whether to collect a gold-standard label, sampling proportional to the estimated residual of the
+chosen predictor subset; and (3) how to weight the predictions from each predictor in the subset to
+minimize estimator variance. Our contributions are (i) conditional optimality conditions for these
+three decisions together with practical calibration and deployment algorithms for budgeted mean
+estimation (Section 3), recovering the ASI estimator as a special case; (ii) asymptotic normality
+of the AM-PPI estimator yielding valid CIs (Section 4); and (iii) empirical validation on synthetic
+regression, clinical consistency monitoring, income-rate estimation, and bank subscription-rate
+estimation, measuring CI width and empirical coverage relative to other baselines across costs and
+budgets and demonstration of the dynamic routing behavior of AM-PPI to minimize interval widths
+under specific single-predictor cost conditions over total budget sweeps (Section 5).
+2 Related work
+Prediction-powered inference. PPI [Angelopoulos et al., 2023a] introduced the idea of combining
+a small labeled dataset with a large ML-predicted dataset to form valid CIs for population parameters.
+PPI++ [Angelopoulos et al., 2023b] added a tuning parameter λ that interpolates between classical and
+prediction-powered estimators, ensuring PPI does not increase variance. Stratified PPI [Fisch et al.,
+2024] further tightens intervals by stratifying on prediction quality. Cross-PPI [Zrnic and Candès,
+2024b] uses cross-fitting to avoid overfitting the ML model to labeled data. Stratified PPI [Fisch et al.,
+2024] partitions the data into strata based on autorater predictions and applies stratum-specific tuning,
+substantially reducing variance when prediction quality varies across subdomains. PSPS [Miao and
+Lu, 2024] provides a task-agnostic framework for post-prediction inference. Multiple-PPI [Cowen-
+Breen et al., 2026] extends PPI to multiple predictors, solving for a cost-aware global allocation of
+query counts across predictors under uniform labeling for prospective experimental design. AM-PPI
+differs in three important ways: (i) we adaptively route individual instances to predictor subsets based
+on their estimated residual variance rather than fixing a global per-predictor query count; (ii) we
+jointly optimize active label sampling alongside predictor selection; and (iii) our setting is inference
+on a given pool of unlabeled instances, including monitoring batches, rather than planning a future
+experiment.
+Active statistical inference. ASI [Zrnic and Candès, 2024a] designs an optimal sampling rule π(x)
+that prioritizes labeling instances where the predictor is uncertain, yielding substantially tighter CIs
+than uniform sampling. Robust ASI [Li et al., 2025] improves active sampling when uncertainty
+estimates are inaccurate by interpolating between active and uniform sampling along a budget-
+preserving path. Both methods use a single predictor, and AM-PPI extends ASI from one predictor to
+multiple predictors with cost-aware subset routing. AM-PPI recovers the ASI estimator when a single
+predictor has unit weight. The learned residual-based policy of AM-PPI and the predictor-uncertainty
+policy of ASI can differ. We focus on the comparison with ASI but future work will include robust
+optimization extensions.
+2
+Post-deployment monitoring. One of our examples focuses on evaluating AI models in a healthcare
+setting. Dolin et al. [2025] frame post-deployment monitoring in healthcare as a collection of
+hypothesis tests and identify label scarcity as the central open challenge. Label-free approaches
+to performance estimation under distribution shift exist [Chen et al., 2022, Garg et al., 2022],
+but lack the statistical guarantees required by regulatory frameworks. Sequential shift detection
+methods [Amoukou et al., 2024] can flag potential changes in performance, but cannot quantify the
+magnitude of degradation without labels. AM-PPI can support the estimation component of such
+monitoring by constructing CIs for a population mean or rate under a shared budget for prediction
+and labeling, as demonstrated in Section 5.
+3 Active multiple-prediction-powered inference
+3.1 The AM-PPI estimator
+We observe n unlabeled instances X1, . . . , Xn drawn i.i.d. from PX . Each instance has an unobserved
+gold-standard label Yi that is expensive to obtain (e.g., expert review). We have access to k predictors
+f1, . . . , fk with per-predictor query costs c1, . . . , ck; a subset I ⊆ {1, . . . , k} of predictors has
+combined query cost cI = ∑ j∈I cj . The total budget B covers both predictor queries and label
+collection (at cost clabel per label). Our goal is to estimate θ∗ = E[Y ] and construct a valid, minimal-
+length (1 − α) CI subject to the budget constraint; we develop mean estimation here, which does
+not directly cover pairwise metrics such as AUROC. AM-PPI extends PPI++ [Angelopoulos et al.,
+2023b] and ASI [Zrnic and Candès, 2024a] by introducing a per-instance predictor query subset
+Ii ⊆ {1, . . . , k} with predictions fIi (Xi) ∈ R|Ii | and a weight vector λIi ∈ R|Ii | that combines
+them. Let ξi ∼ Bern(πIi (Xi)) indicate whether Yi is collected, with subset-dependent sampling
+probability πIi (Xi) ∈ (0, 1]. The AM-PPI estimator is:
+ˆθ = 1 n
+n∑
+i=1
+[
+λ⊤ Ii fIi (Xi) + ( Yi − λ⊤ Ii fIi (Xi) ) ξi πIi (Xi) ] . (1)
+When k = 1 and λ = 1, this reduces to the ASI estimator of Zrnic and Candès [2024a].
+3.2 Variance minimization under budget constraints
+The asymptotic variance of the AM-PPI estimator is (see Appendix A):
+Var(ˆθ) = 1 n Var(Y )
++ 1 n E [ rI(X)(X) ( 1 πI(X)(X) − 1 )] , (2)
+where rI (x) := E
+[
+(Y − λ⊤ I fI (x))2 | X = x ] is the conditional residual second moment under
+predictor subset I and combination weights λI . We let uI (x) :=
+√
+rI (x) denote the per-instance root
+mean squared residual, our population-level measure of model uncertainty. Our goal is to construct
+the shortest valid (1 − α) CI for θ∗ subject to a per-instance budget constraint. Since the interval
+width scales with
+√
+Var(ˆθ), this reduces to minimizing (2) jointly over the labeling policy π, the
+combination weights λ, and the subset policy I. The Var(Y ) term does not depend on (π, λ, I) and
+therefore drops out of the optimization:
+min
+π, λ, I
+E
+[
+rI(X)(X)
+( 1
+πI(X)(X) − 1
+)]
+s.t. E
+[
+cI(X) + πI(X)(X) clabel
+]
+≤ b,
+(3)
+where b = B/n is the per-instance budget. Introducing a Lagrange multiplier µ ≥ 0 for the budget
+constraint gives:
+L = 1 n E [ rI(X)(X) ( 1 πI(X)(X) − 1 )]
++ µ
+(
+E
+[
+cI(X) + πI(X)(X) · clabel
+]
+− b
+)
+.
+(4)
+3
+Taking the functional derivative with respect to π(x) and setting it to zero yields the unconstrained
+optimum (Appendix C)
+π∗ I (x) = uI (x)√n µ clabel . (5)
+The sampling rule is proportional to the per-instance uncertainty uI (x), so instances with higher
+model uncertainty are sampled more often. Since π must be a valid probability, AM-PPI uses the
+clipped quantity
+ˆπI (x) := min
+(
+1, π∗ I (x) ) (6)
+in all downstream substitutions. Differentiating with respect to λI yields the weighted least-squares
+condition
+E
+[
+wI (X) (Y − λ⊤ I fI (X)) fI (X) ] = 0,
+wI (x) = 1{I(x) = I}
+( 1
+ˆπI (x) − 1
+)
+,
+(7)
+where the indicator restricts the condition to instances routed to subset I, and wI = 0 for instances
+always labeled. For an active budget constraint attained continuously, the multiplier µ satisfies
+E
+[
+cI(X) + clabel ˆπI(X)(X)
+]
+= b, (8)
+With the residual models fixed, the expected cost of the selected policy is non-increasing in µ, and
+we find a feasible multiplier by bisection. Routing switches can introduce jumps, so an exact budget
+match or a unique multiplier need not exist. In the unclipped, single-fixed-subset case, Eq. (8) admits
+the closed form µ = (clabel/n)
+(
+EX [
+√
+rI (X)]/(b − E[cI ])
+)2
+. In general we recompute routing at
+each candidate µ. For fixed weights and multiplier, the subset minimizes the per-instance Lagrangian
+cost
+I ∗(x) = arg min
+I
+{ rI (x)
+n
+( 1
+ˆπI (x) − 1
+)
++ µ cI + µ clabel ˆπI (x)
+}
+,
+(9)
+which on the unclipped set collapses to 2√µclabel√n √ rI (x) − rI (x)/n + µcI (Appendix C) and is
+non-decreasing in rI (x) across both regimes, capturing the per-instance tradeoff between query cost
+and residual variance.
+3.3 Practical algorithms
+The conditional optimality conditions above depend on the unknown rI (x), which we estimate from
+a burn-in dataset of N fully-labeled samples and refine iteratively (Algorithm 1). Algorithm 2 then
+deploys the calibrated quantities (ˆλI , ˆuI , ˆµ) to a stream of n unlabeled instances, producing the
+estimator ˆθ and CI Cα.
+The burn-in labels are a separate calibration resource and are excluded from the deployment budget
+B = nb. The practical weight update uses all calibration cases for each subset, omitting the
+routing indicator in Eq. (7); it is therefore a surrogate update rather than the exact routed weight
+minimizer. In the numerical audit, 90/100 configurations meet the stated two-sweep update tolerance
+(Appendix G.3). The deployment uncertainty models ˆuI are trained on covariates X alone. In
+practice the uncertainty models need not operate on the same feature representation as the predictors
+themselves and can instead rely on lightweight covariates that are cheap to extract (e.g., the length of
+a discharge summary rather than its full text), as we demonstrate in Section 5.
+4 Theoretical analysis
+4.1 Asymptotic normality and coverage
+We establish that the AM-PPI estimator is asymptotically normal and produces valid CIs. Throughout
+this section and Appendix A, starred quantities denote limits of the calibration estimates, which need
+not minimize the joint objective. The burn-in sample is independent of deployment observations.
+4
+Algorithm 1 AM-PPI Calibration
+Require: Burn-in data {(Xj , Yj , f1(Xj ), . . . , fk(Xj ))}N j=1; candidate subsets I ⊆ 2{1,...,k}; costs
+{cI }I∈I , clabel; per-instance budget b; deployment sample size n; max iterations T
+1: for each I ∈ I do
+2: Initialize ˆλI ← ˆCov(fI , fI )−1 ˆCov(fI , Y ).
+3: Fit ˆuI (·)2 by regressing (Y − ˆλ⊤ I fI (X))2 on X.
+4: end for
+5: for t = 1, . . . , T do
+6: ˆrI (x) ← ˆuI (x)2
+7: Find ˆµ by bisection in Eq. (8), evaluating I(x) at each candidate ˆµ.
+8: ˆλI ← weighted least squares on all burn-in cases with weights 1/ˆπI − 1
+9: ˆuI (·)2 ← refit (Y − ˆλ⊤ I fI (X))2
+10: break if the relative parameter drift is below tolerance or stops improving
+11: end for
+12: Re-solve ˆµ with the final uncertainty models.
+13: return ˆλI , ˆuI , ˆµ
+Algorithm 2 AM-PPI Deployment
+Require: Unlabeled instances X1, . . . , Xn; calibrated ˆλI , ˆu, ˆµ from Algorithm 1; candidate subsets
+I; costs {cI }I∈I , clabel; confidence level α
+1: for i = 1, . . . , n do
+2: Compute ˆπI (Xi) for each I ∈ I using Eq. (6) with calibrated ˆuI and ˆµ.
+3: Select Ii using Eq. (9) with calibrated ˆuI and ˆµ; query fIi (Xi).
+4: ˆπ(Xi) ← ˆπIi (Xi); ξi ∼ Bern(ˆπ(Xi)); if ξi = 1, collect Yi
+5: Set Zi ← ˆλ⊤ Ii fIi (Xi) + (Yi − ˆλ⊤ Ii fIi (Xi)) ξi/ˆπ(Xi).
+6: end for
+7: ˆθ ← n−1 ∑n i=1 Zi; ˆσ2 ← n−1 ∑n i=1(Zi − ˆθ)2.
+8: return ˆθ, Cα = ˆθ ± z1−α/2 · ˆσ/√n
+Theorem 1 (Asymptotic normality of AM-PPI). Suppose the following regularity conditions hold:
+(i) the moments E[Y 4] and E[∥fI (X)∥4] are bounded for all I ∈ I; (ii) the estimated quantities ˆπ,
+ˆλI , and ˆI converge in probability to their population counterparts π∗, λ∗ I , and I ∗; (iii) the sampling
+probabilities are bounded away from zero, π(x) ≥ πmin > 0 for all x. Then the AM-PPI estimator
+satisfies √n(ˆθ − θ∗) d −→ N (0, V ),
+where V = Var(Y ) + E
+[
+(Y − λ⊤ I ∗ fI ∗ (X))2
+(
+1
+π∗ (X) − 1
+)]
+is the asymptotic variance from Eq. (2).
+See Appendix A for full proof.
+Corollary 1 (Valid CIs). Under the conditions of Theorem 1, with V > 0, the variance estimator ˆσ2
+is consistent for V (Appendix B), and the CI Cα = ˆθ ± z1−α/2 ˆσ/√n satisfies
+lim
+n→∞
+P(θ∗ ∈ Cα) ≥ 1 − α.
+This follows from Theorem 1 and Slutsky’s theorem; see Appendix B.
+5 Experiments
+We evaluate AM-PPI on synthetic regression, MIMIC clinical consistency monitoring, adult income,
+and bank marketing. We first compare the methods across datasets, predictor costs, and budgets
+to measure the average relative performance of AM-PPI against other baselines. We then examine
+AM-PPI in more detail with selected predictor costs that demonstrate the different possible AM-PPI
+routing strategies and single-predictor crossover regimes that can arise with different total budgets.
+5
+5.1 Experimental setup
+For each dataset, the methods target a population mean θ∗ = E[Y ] and report 90% CIs (α = 0.1).
+Each evaluation averages results over repeated trials. The total budget B covers only the deployment-
+time predictor queries and label collection. Gold-label cost is fixed at clabel = 1. Each task uses two
+predictors with different features or model capacities. Uncertainty models use covariates available
+before predictor queries.
+We compare against PPI, PPI++, Stratified PPI, ASI, single-predictor AM-PPI, and a sequential
+baseline we introduce called Cascade. Cascade uses the prediction weights and residual uncertainty
+models of AM-PPI. It queries the cheap predictor for every instance and additionally queries the
+expensive predictor for a calibration-tuned fraction of instances with the highest estimated residual
+uncertainty. We evaluate each single-predictor baseline with both predictors separately, denoting
+the variants Method (cheap) and Method (expensive) according to their query costs. ASI baselines
+implement the original batch-mode active statistical inference method of Zrnic and Candès [2024a],
+using unit weight λ = 1 and uncertainty-proportional label sampling. The sampling rule and
+calibration details are given in Appendix E. The λ-tuned single-predictor restriction of AM-PPI
+(AM-PPI-1), PPI, PPI++, Cascade, and other baselines are described in Appendix F.
+Synthetic regression. We generate n = 20,000 instances with d = 5 features drawn from a
+standard normal distribution. Instances with X1 > −0.5 comprise approximately 70% of the data
+and follow the linear relationship Y = 2X2 + ε with low noise ε ∼ N (0, 0.12). The remaining
+instances follow Y = sin(3X2X3) + ε with higher noise ε ∼ N (0, 22). The cheap predictor is a
+decision tree of depth 2, and the expensive predictor is a decision tree of depth 6.
+AI-generated MIMIC-III electronic healthcare record discharge summary consistency monitor-
+ing. We construct a semi-synthetic monitoring benchmark in which an AI-powered tool generates
+discharge summaries from structured electronic healthcare record (EHR) data, and we wish to esti-
+mate the rate at which these summaries are consistent with the underlying structured data [Chung
+et al., 2025]. Using the MIMIC-III v1.4 database [Johnson et al., 2016], we extracted and processed
+laboratory measurements recorded on the date of admission (“admission labs”) from the structured
+EHR to generate corresponding “Labs on Admission” summary sections via few-shot prompting of
+GPT-OSS-120B [OpenAI et al., 2025]. To construct benchmark labels, we pair each summary with
+both the original admission labs record (label 1) and a perturbed copy (label 0), where perturbations
+are applied to a random subset of lab entries within a record through value mutations (10–20% devia-
+tion), label swaps, and abnormal-flag inversions, following the error taxonomy of EHRCon [Kwon
+et al., 2024]. We generate two difficulty levels by perturbing 15% of the lab entries within each
+admission record for cases that are hard to detect and 50% for cases that are easy to detect. The
+consistency classifiers serving as cheap and expensive predictors are Nemotron-3-Nano-30B and
+Nemotron-3-Super-120B [NVIDIA et al., 2025] respectively, both queried with few-shot prompting
+at temperature 0.1. The full prompt is given in Appendix I. Uncertainty models use 11 easy-to-derive
+features, including note length and the number of lab measurements, rather than the full clinical text.
+The labels indicate whether the EHR was perturbed and do not certify clinical consistency through
+human review.
+Adult income-rate estimation. Using the University of California–Irvine (UCI) Adult
+dataset [Becker and Kohavi, 1996], we estimate the fraction of people with annual income above
+$50,000 within a population. The cheap predictor is a depth-1 gradient boosting classifier with 100
+trees using demographic and education features. The expensive predictor includes employment and
+financial features with 200 depth-3 trees. Both are trained at the observed class frequencies. Predictor
+and cost selection use only training and internal calibration folds as described in Appendix E.
+Bank marketing subscription-rate estimation. We use the 41,188-record
+bank-additional-full dataset from UCI Bank Marketing [Moro et al., 2014] to estimate
+the term-deposit subscription fraction in the historical campaign mixture. Call duration is excluded
+because it is unavailable before the call ends. The cheap classifier uses seven customer-profile
+attributes with 100 depth-2 trees, and the expensive classifier uses all 19 retained attributes with 100
+depth-3 trees. This random-split retrospective experiment does not establish performance on future
+campaigns.
+6
+Table 1: Grand comparison across 47 dataset, cost, and budget scenarios and 1,175 paired trials, with
+a 90% coverage target. Average percent improvement is the mean of 100(wclassical − w)/wclassical,
+where w is the confidence interval width of the method and wclassical is the classical confidence
+interval width. Classical uses uniform Bernoulli labels at the same total budget with no predictor-
+query costs. Rank 1 is narrowest (ties within 2.5%); classical is excluded from the 15-method ranking.
+Coverage SD is the standard deviation of coverage across scenarios.
+Method Avg. width rank
+Average percent
+improvement Avg. coverage Coverage SD
+AM-PPI (intercept, ours) 3.24 +20.5 0.913 0.054
+AM-PPI (ours) 3.40 +20.2 0.910 0.056
+AM-PPI-1 (expensive, ours) 4.77 +14.9 0.906 0.048
+Cascade (ours) 5.19 +14.7 0.913 0.063
+ASI (expensive) 5.63 +12.8 0.908 0.061
+AM-PPI-1 (expensive, intercept, ours) 5.71 +11.4 0.895 0.051
+AM-PPI-1 (cheap, intercept, ours) 6.34 +12.4 0.901 0.059
+AM-PPI-1 (cheap, ours) 7.34 +9.2 0.899 0.073
+Stratified PPI (expensive) 7.56 +10.8 0.906 0.060
+PPI++ (expensive) 8.22 +8.0 0.897 0.056
+PPI (expensive) 9.38 +4.6 0.911 0.051
+ASI (cheap) 9.49 +4.3 0.891 0.062
+Stratified PPI (cheap) 10.55 +4.7 0.925 0.052
+PPI++ (cheap) 10.58 +4.6 0.911 0.061
+PPI (cheap) 12.17 -5.3 0.889 0.076
+5.2 Comparison across datasets, costs, and budgets
+We compare the methods across the four datasets. For each dataset, we randomly draw three pairs of
+predictor costs and four budgets per pair. One duplicate budget is removed from the results, leaving
+47 dataset–cost–budget combinations. For each combination, we run 25 Monte Carlo simulations,
+each using a new bootstrap sample with replacement of held-out test records and fresh label-sampling
+draws and evaluate all 15 methods under the same costs and budget, with each method independently
+selecting labels according to its own sampling procedure. This yields 1,175 paired trials and 17,625
+method evaluations. The sampling procedure is described in Appendix G.1.
+Table 1 reports average interval-width ranks, improvements relative to classical estimation, and
+empirical coverage. AM-PPI with and without an intercept attain the two best average width ranks
+among 15 methods, with mean coverage 91.3% and 91.0%, respectively. Their average interval-
+width improvements relative to classical estimation are 20.5% and 20.2%, respectively. AM-PPI
+without an intercept is 6.1% narrower than Cascade in the geometric mean of paired-trial width ratios.
+Per-dataset ranks and paired Cascade comparisons are reported in Appendix G.1.
+5.3 Budget-precision tradeoffs at fixed predictor costs
+Table 1 shows the strong average relative performance of AM-PPI across datasets, costs, and budgets
+for 1,175 paired trials. It does not show the interesting routing behaviors of AM-PPI and single
+predictor methods across a budget sweep, which is the purpose of this subsection. Toward this end,
+we examine how AM-PPI’s routing can reduce interval width across budgets where the relative
+advantages of predictor strategies are not known a priori. Depending on predictor costs, and accuracy,
+one predictor may yield narrower intervals at low budgets and another at high budgets, with similar
+performance near the crossover. Alternatively, a mixed strategy may outperform both single-predictor
+strategies throughout the budget range, or the routing of AM-PPI may remain concentrated on one
+predictor throughout the budget range.
+To examine these regimes, we sweep the total budget B while holding predictor costs fixed and
+evaluate interval width (first column), coverage (middle column), and relative percent improvement
+(third column) using Monte Carlo simulations. Figure 1 compares AM-PPI with ASI, the strongest
+prior published baseline on average, applied separately to each predictor. These curves use 2,000
+trials per budget for synthetic regression and 1,000 for each empirical task. Each trial resamples
+test rows with replacement and draws labels independently, holding calibration fixed. Appendix H
+provides a hindsight mechanism illustration of the tradeoff between cost and accuracy, using realized
+7
+outcomes to construct oracle uncertainties. Results for additional predictor costs are reported in
+Appendix G.2.
+Synthetic regression. The first row of Figure 1 uses predictor costs 0.01 and 0.087 for the cheap
+and expensive predictors respectively. The additional cost of the more accurate model is substantial
+at lower budgets so that the expensive-predictor baselines cannot operate at the smallest budgets.
+Within the single predictor crossing region, a mixed routing strategy can trade prediction accuracy
+against query cost to reduce interval widths while AM-PPI dynamically switches to a single predictor
+strategy at the budget limits (see Table 2).
+MIMIC-III EHR-discharge consistency monitoring. This setup is similar to the synthetic regres-
+sion with a clear crossing regime between single predictor strategies but is focused on a more realistic
+scenario of evaluating the quality of AI generated discharge summaries. The second row of Figure 1
+compares interval widths and coverage under predictor costs 0.1 and 0.22. Here too we see similar
+dynamic routing behavior by AM-PPI to reduce interval widths.
+Adult income-rate estimation. This setup is different from the previous two examples in that a
+mixed strategy across the three predictor subsets (cheap, expensive, and both cheap+expensive) is
+advantageous across the budget sweep (see Table 6). The third row of Figure 1 uses costs 0.001 and
+0.005 where the two single predictors nearly overlap across the 12 budgets instead of cross. AM-PPI
+intervals are 9.5% narrower in geometric mean than the better ASI and 7.5% narrower than the better
+singleton AM-PPI.
+Bank marketing subscription-rate estimation. Lastly, we show an example where AM-PPI’s
+routing remains concentrated on the cheap predictor across the budget range. Here, AM-PPI gains
+are more modest. The fourth row of Figure 1 uses query costs 0.01 and 0.05 across 12 budgets
+where AM-PPI routes 90%–94% of examples to the cheap predictor alone and queries the expensive
+predictor for the remainder (see Table 8). The improvement against ASI is 7.1% at lower budgets and
+the better singleton AM-PPI is only 1.7%, indicating that most of the advantage over unit-weight
+ASI is already available from a single predictor with learned weighting and the residual sampling of
+AM-PPI.
+6 Discussion
+Across datasets, predictor costs, and budgets, AM-PPI produced narrower confidence intervals on
+average than competing baselines with expected coverage (Table 1). The budget sweeps at fixed
+predictor costs (Figure 1) and the hindsight synthetic ablation study (Appendix H) help illustrate two
+mechanisms that can contribute to these gains. First, even with a single predictor, AM-PPI learns
+the prediction weight λ and allocates labels according to estimated residual uncertainty. This differs
+from the probability-based uncertainty used by ASI for binary outcomes. Further work is needed
+to isolate the contribution of residual-based sampling from that of the weights. Second, access to
+multiple predictors enables AM-PPI to route instances to different predictors or combinations of
+predictors, including the joint cheap-and-expensive subset. These choices allow AM-PPI to exploit
+complementary predictor strengths while balancing prediction quality against query costs.
+Limitations. Calibration. AM-PPI requires a labeled burn-in dataset to calibrate residual error
+surrogates. Limited calibration data or suboptimal optimization can degrade both the labeling policy
+and subset routing, similar to how poor probability calibration can impair ASI. In such settings,
+restricting AM-PPI to a single predictor may yield narrower CIs (Table 1). Calibration also incurs an
+upfront labeling cost, which is excluded from the deployment budgets reported here. One practical
+adoption strategy is to use a baseline such as PPI for an initial CI while calibrating AM-PPI for
+subsequent evaluations and post-deployment monitoring. Scalability. Considering all nonempty
+subsets of k predictors requires 2k − 1 candidates. Exhaustive enumeration is optional, however,
+and restricting the subsets can reduce computational cost. Drift. Distribution shift can affect all
+methods considered here, including AM-PPI and Cascade. Appendix G.4 examines calibration shift
+and constructed covariate shifts, but transfer to new institutions and future time periods remains
+untested. Detecting drift and determining when and how to recalibrate remain directions for future
+work.
+8
+Figure 1: Interval width and empirical coverage across budgets at fixed predictor costs demonstrating
+different possible routing behaviors and single-predictor crossover regimes. Rows one through four
+show synthetic regression, MIMIC EHR-discharge consistency, Adult income-rate estimation, and
+Bank Marketing subscription-rate estimation. Left panels show CI width as a function of total budget.
+Middle panels show empirical coverage with the 90% target indicated by a dashed line. Right panels
+show the mean paired-trial percent improvement 100(wASI − wAM-PPI)/wASI for each ASI predictor,
+where w denotes interval width. Positive values indicate narrower AM-PPI intervals. ASI curves use
+the original method of Zrnic and Candès [2024a] with uncertainty-proportional sampling. Additional
+baselines are described in Appendix F and compared in Table 1. Shaded bands show ±1 standard
+error of the mean (SEM) across independent trials.
+9
+7 Conclusion
+Developing methods to evaluate and monitor AI systems will continue to be critical as AI adoption
+spreads across our economy. We present AM-PPI as a prediction-powered inference method that
+can help address this need. AM-PPI jointly optimizes predictor subset selection, gold-standard label
+allocation, and prediction weights under a shared deployment budget to improve statistical precision
+by reducing estimator variance. Under the stated regularity and calibration assumptions, AM-PPI
+yields asymptotically valid confidence intervals.
+Across 47 dataset–cost–budget scenarios, AM-PPI variants achieved the best average interval-width
+ranks among 15 methods. Their mean relative interval-width reduction was approximately 20%
+compared with classical estimation, with average empirical coverage close to the nominal 90%
+level. The budget sweeps show that querying the most accurate predictor for every instance need not
+produce the most precise population estimate.
+The advantage of AM-PPI over other prediction-powered methods depends on the quality of the
+optimization solution obtained during calibration. A priority for future work is to determine when
+and how to recalibrate under distribution shift. Our initial covariate-shift stress tests show that
+recalibrating on a smaller fresh sample did not consistently improve interval width or empirical
+coverage relative to stale calibration (Appendix G.4). The semi-synthetic clinical study motivates
+post-deployment monitoring as a potential application, with prospective validation needed to assess
+its utility in clinical deployment. More broadly, jointly budgeting predictor queries and outcome
+collection offers a way to use scarce human evaluation effort more effectively as AI use expands.
+Acknowledgments
+We thank Paul Bartholomew, Scott Rosen, Shreya Kurdukar, and Yifty Eisenberg for helpful discus-
+sions. This work was supported by the MITRE Independent Research and Development Program.
+Approved for Public Release; Distribution Unlimited. Public Release Case Number 26-2603. © 2026
+The MITRE Corporation. ALL RIGHTS RESERVED.
+10
+References
+Salim I. Amoukou, Tom Bewley, Saumitra Mishra, Freddy Lecue, Daniele Magazzeni, and Manuela
+Veloso. Sequential harmful shift detection without labels. In Advances in Neural Information
+Processing Systems 37, NeurIPS 2024, pages 129279–129302. Neural Information Processing
+Systems Foundation, Inc. (NeurIPS), 2024. doi: 10.52202/079017-4107. URL http://dx.doi
+.org/10.52202/079017-4107.
+Anastasios N. Angelopoulos, Stephen Bates, Clara Fannjiang, Michael I. Jordan, and Tijana Zrnic.
+Prediction-powered inference. Science, 382(6671):669–674, November 2023a. ISSN 1095-9203.
+doi: 10.1126/science.adi6000. URL http://dx.doi.org/10.1126/science.adi6000.
+Anastasios N. Angelopoulos, John C. Duchi, and Tijana Zrnic. PPI++: Efficient prediction-powered
+inference, 2023b. URL https://arxiv.org/abs/2311.01453.
+Barry Becker and Ronny Kohavi. Adult. UCI Machine Learning Repository, 1996. URL https:
+//archive.ics.uci.edu/dataset/2/adult. Dataset; CC BY 4.0.
+Lingjiao Chen, Matei Zaharia, and James Zou. Estimating and explaining model performance when
+both covariates and labels shift. In Advances in Neural Information Processing Systems 35, NeurIPS
+2022, pages 11467–11479. Neural Information Processing Systems Foundation, Inc. (NeurIPS),
+2022. doi: 10.52202/068431-0833. URL http://dx.doi.org/10.52202/068431-0833.
+Philip Chung, Akshay Swaminathan, Alex J. Goodell, Yeasul Kim, S. Momsen Reincke, Lichy
+Han, Ben Deverett, Mohammad Amin Sadeghi, Abdel-Badih Ariss, Marc Ghanem, David Seong,
+Andrew A. Lee, Caitlin E. Coombes, Brad Bradshaw, Mahir A. Sufian, Hyo Jung Hong, Teresa P.
+Nguyen, Mohammad R. Rasouli, Komal Kamra, Mark A. Burbridge, James C. McAvoy, Roya
+Saffary, Stephen P. Ma, Dev Dash, James Xie, Ellen Y. Wang, Clifford A. Schmiesing, Nigam Shah,
+and Nima Aghaeepour. VeriFact: Verifying facts in LLM-generated clinical text with electronic
+health records, 2025. URL https://arxiv.org/abs/2501.16672.
+Charlie Cowen-Breen, Alekh Agarwal, Stephen Bates, William W. Cohen, Jacob Eisenstein, Amir
+Globerson, and Adam Fisch. Multiple-prediction-powered inference, 2026. URL https://arxi
+v.org/abs/2603.27414.
+Pavel Dolin, Weizhi Li, Gautam Dasarathy, and Visar Berisha. Statistically valid post-deployment
+monitoring should be standard for AI-based digital health, 2025. URL https://arxiv.org/ab
+s/2506.05701.
+Samuel G. Finlayson, Adarsh Subbaswamy, Karandeep Singh, John Bowers, Annabel Kupke,
+Jonathan Zittrain, Isaac S. Kohane, and Suchi Saria. The clinician and dataset shift in artifi-
+cial intelligence. New England Journal of Medicine, 385(3):283–286, July 2021. ISSN 1533-4406.
+doi: 10.1056/NEJMc2104626. URL http://dx.doi.org/10.1056/NEJMc2104626.
+Adam Fisch, Joshua Maynez, R. Alex Hofer, Bhuwan Dhingra, Amir Globerson, and William W.
+Cohen. Stratified prediction-powered inference for hybrid language model evaluation. In Advances
+in Neural Information Processing Systems 37, NeurIPS 2024, pages 111489–111514. Neural
+Information Processing Systems Foundation, Inc. (NeurIPS), 2024. doi: 10.52202/079017-3541.
+URL http://dx.doi.org/10.52202/079017-3541.
+Saurabh Garg, Sivaraman Balakrishnan, Zachary C. Lipton, Behnam Neyshabur, and Hanie Sedghi.
+Leveraging unlabeled data to predict out-of-distribution performance, 2022. URL https://arxi
+v.org/abs/2201.04234.
+Alistair E.W. Johnson, Tom J. Pollard, Lu Shen, Li-wei H. Lehman, Mengling Feng, Mohammad
+Ghassemi, Benjamin Moody, Peter Szolovits, Leo Anthony Celi, and Roger G. Mark. MIMIC-III,
+a freely accessible critical care database. Scientific Data, 3(1), May 2016. ISSN 2052-4463. doi:
+10.1038/sdata.2016.35. URL http://dx.doi.org/10.1038/sdata.2016.35.
+Timothy Keyes, Alison Callahan, Abby S. Pandya, Nerissa Ambers, Juan M. Banda, Miguel Fuentes,
+Carlene Lugtu, Pranav Masariya, Srikar Nallan, Connor O’Brien, Thomas Wang, Emily Alsentzer,
+Jonathan H. Chen, Dev Dash, Matthew A. Eisenberg, Patricia Garcia, Nikesh Kotecha, Anurang
+Revri, Michael A. Pfeffer, Nigam H. Shah, and Sneha S. Jain. Monitoring deployed AI systems in
+health care, 2025. URL https://arxiv.org/abs/2512.09048.
+11
+Yeonsu Kwon, Jiho Kim, Gyubok Lee, Seongsu Bae, Daeun Kyung, Wonchul Cha, Tom Pol-
+lard, Alistair Johnson, and Edward Choi. EHRCon: Dataset for checking consistency be-
+tween unstructured notes and structured tables in electronic health records, 2024. URL
+https://arxiv.org/abs/2406.16341.
+Puheng Li, Tijana Zrnic, and Emmanuel Candès. Robust sampling for active statistical inference,
+2025. URL https://arxiv.org/abs/2511.08991.
+Jiacheng Miao and Qiongshi Lu. Task-agnostic machine-learning-assisted inference. In Advances
+in Neural Information Processing Systems 37, NeurIPS 2024, pages 106162–106189. Neural
+Information Processing Systems Foundation, Inc. (NeurIPS), 2024. doi: 10.52202/079017-3368.
+URL http://dx.doi.org/10.52202/079017-3368.
+Sergio Moro, Paulo Rita, and Paulo Cortez. Bank marketing. UCI Machine Learning Repository,
+2014. URL https://archive.ics.uci.edu/dataset/222/bank+marketing. Dataset;
+bank-additional-full variant; CC BY 4.0.
+NVIDIA, Aaron Blakeman, Boris Ginsburg, Bryan Catanzaro, Mohammad Shoeybi, et al. NVIDIA
+Nemotron 3: Efficient and open intelligence, 2025. URL https://arxiv.org/abs/2512.208
+56.
+OpenAI, Sandhini Agarwal, Lama Ahmad, Sam Altman, Greg Brockman, et al. GPT-OSS-120B &
+GPT-OSS-20B model card, 2025. URL https://arxiv.org/abs/2508.10925.
+Chunjong Park, Anas Awadalla, Tadayoshi Kohno, and Shwetak Patel. Reliable and trustworthy
+machine learning for health using dataset shift detection, 2021. URL https://arxiv.org/abs/
+2110.14019.
+Tijana Zrnic and Emmanuel J. Candès. Active statistical inference, 2024a. URL https://arxiv.
+org/abs/2403.03208.
+Tijana Zrnic and Emmanuel J. Candès. Cross-prediction-powered inference. Proceedings of the
+National Academy of Sciences, 121(15), April 2024b. ISSN 1091-6490. doi: 10.1073/pnas.23220
+83121. URL http://dx.doi.org/10.1073/pnas.2322083121.
+12
+A Proof of Theorem 1 (Asymptotic Normality)
+Proof Overview
+The proof exploits the fact that all nuisance parameters (ˆπ, ˆλ, ˆI) are estimated from the burn-in
+sample and are therefore fixed constants conditional on the burn-in data. Here we make the following
+assumptions:
+(i) Moment bounds: E[Y 4] < ∞ and E[∥fI (X)∥4] < ∞ for all I ∈ I.
+(ii) Nuisance convergence: As the burn-in size N → ∞,
+∥ˆπ − π∗∥L2 (PX ) p −→ 0,
+∥ˆλI − λ∗ I ∥2 p −→ 0 for all I ∈ I,
+PX ( ˆI(X) ̸= I ∗(X)) p −→ 0.
+(iii) Sampling lower bound: π∗(x) ≥ πmin > 0 and ˆπ(x) ≥ πmin > 0 for all x, where the
+latter holds either by assumption or by algorithmic clipping.
+This permits a direct application of the classical central limit theorem (CLT) to the increments:
+1. Compute the conditional mean over the given burn-in data and show it equals θ∗ for any
+nuisance value with ˆπ > 0.
+2. Apply the Lindeberg–Lévy CLT conditionally on the burn-in.
+3. Show the conditional variance converges in probability to V .
+4. Show unconditional convergence.
+Step 1: Conditional Mean
+Let FN denote the σ-algebra generated by the burn-in data. Conditional on FN , the nuisance
+parameters (ˆπ, ˆλI , ˆI) are deterministic, and the deployment data (Xi, Yi)n i=1 are i.i.d. with ξi ∼
+Bern(ˆπ(Xi)) drawn independently. The increments
+∆i = ˆλ⊤ ˆI f ˆI (Xi) +
+(
+Yi − ˆλ⊤ ˆI f ˆI (Xi) ) ξi
+ˆπ(Xi)
+are therefore conditionally i.i.d. given FN .
+We compute the conditional mean of the summands given the burn-in and show it equals θ∗ for any
+nuisance values.
+We first apply linearity of expectation:
+E[∆i | Xi, FN ] = E
+[ˆλ⊤ ˆI f ˆI (Xi) | Xi, FN ] + E [ (Yi − ˆλ⊤ ˆI f ˆI (Xi)) ξi ˆπ(Xi) ⏐⏐⏐⏐ Xi, FN ] .
+Conditional on FN , the functions ˆπ, ˆλ, and ˆI are deterministic; evaluating at the fixed point Xi
+makes ˆπ(Xi), ˆλ ˆI , and f ˆI (Xi) deterministic constants. The first term is therefore equal to ˆλ⊤ ˆI f ˆI (Xi),
+and ˆπ(Xi) pulls out of the second term:
+E[∆i | Xi, FN ] = ˆλ⊤ ˆI f ˆI (Xi) + 1 ˆπ(Xi) E [ (Yi − ˆλ⊤ ˆI f ˆI (Xi)) ξi | Xi, FN ] .
+Since ξi is independent of Yi conditional on Xi, the expectation factors:
+E
+[
+(Yi − ˆλ⊤ ˆI f ˆI (Xi)) ξi | Xi, FN ] = E [ Yi − ˆλ⊤ ˆI f ˆI (Xi) | Xi ] · E[ξi | Xi, FN ].
+Using E[ξi | Xi, FN ] = ˆπ(Xi) and substituting back:
+E[∆i | Xi, FN ] = ˆλ⊤ ˆI f ˆI (Xi) + E [ Yi − ˆλ⊤ ˆI f ˆI (Xi) | Xi ] · ˆπ(Xi) ˆπ(Xi) .
+13
+The ˆπ(Xi) factors cancel; this is the cancellation that makes this form structurally unbiased for any
+nuisance values with ˆπ(x) > 0. The remaining prediction terms cancel as well:
+E[∆i | Xi, FN ] = ˆλ⊤ ˆI f ˆI (Xi) + E[Yi | Xi] − ˆλ⊤ ˆI f ˆI (Xi) = E[Yi | Xi]. (10)
+By the tower property:
+E[∆i | FN ] = E[E[∆i | Xi, FN ] | FN ] = E[E[Yi | Xi] | FN ] = E[Yi] = θ∗.
+Step 2: Conditional CLT
+Since {∆i}n i=1 are conditionally i.i.d. given FN with mean θ∗, we compute the conditional variance
+and invoke the CLT.
+Define ˆMi = ˆλ⊤ ˆI f ˆI (Xi) and ˆRi = Yi − ˆMi. Then rewrite the summand as
+∆i = ˆMi + ˆRi · ξi ˆπ(Xi) .
+Conditional on (Xi, Yi, FN ), the quantities ˆπ(Xi), ˆI(Xi), ˆMi, and ˆRi are deterministic, and the
+only remaining randomness is ξi ∼ Bern(ˆπ(Xi)). Using E[ξi | Xi, Yi, FN ] = ˆπ(Xi) (the labeling
+decision depends only on Xi) and Var(ξi | Xi, Yi, FN ) = ˆπ(Xi)(1 − ˆπ(Xi)) (considering that
+Var(aZ) = a2 Var(Z)) :
+E[∆i | Xi, Yi, FN ] = ˆMi + ˆRi · ˆπ(Xi) ˆπ(Xi) = Yi,
+Var(∆i | Xi, Yi, FN ) =
+( ˆRi
+ˆπ(Xi)
+)2
+· ˆπ(Xi)(1 − ˆπ(Xi)) = ˆR2 i · 1 − ˆπ(Xi) ˆπ(Xi) .
+Applying the law of total variance and using the independence of (Xi, Yi) from FN to simplify
+Var(Yi | FN ) = Var(Y ):
+VN := Var(∆i | FN ) = Var(Y ) + E
+[ ˆR2 i (1 − ˆπ(Xi))
+ˆπ(Xi)
+⏐⏐⏐⏐ FN ] . (11)
+The first term is the irreducible variance of the outcome. The second term is the additional variance
+introduced by the labeling lottery: instances with large residuals ˆR2 i and low sampling probabilities
+ˆπ(Xi) contribute the most variance, which is precisely the trade-off that the optimal sampling rule
+π∗(x) ∝ √ rI (x) is designed to minimize. Under assumption (i), E[Y 2] < ∞ and E[∥fI (X)∥2] <
+∞. For each finite realized calibration weight vector, this gives E[ ˆM 2 i | FN ] < ∞ and hence
+E[ ˆR2 i | FN ] < ∞. Under assumption (iii), 1/ˆπ(Xi) ≤ 1/πmin. Therefore VN < ∞.
+Since {∆i} are conditionally i.i.d. given FN with finite conditional variance VN , the Lindeberg–Lévy
+CLT applied conditionally on FN gives:
+√n (ˆθ − θ∗) | FN d −→ N (0, VN ). (12)
+For joint limits in n and N , assumptions (i)–(iii) also give conditional fourth moments bounded in
+probability, yielding the conditional Lindeberg condition. If the limiting variance is zero, conditional
+Chebyshev bounds give the corresponding degenerate limit.
+Step 3: Convergence of Conditional Variance
+We show VN
+p
+−→ V . From Step 2:
+VN = Var(Y ) + E
+[ ˆR2 i (1 − ˆπ(Xi))
+ˆπ(Xi)
+⏐⏐⏐⏐⏐ FN ] .
+At oracle values, the asymptotic variance defined in the statement of Theorem 1 (with R∗ i =
+Yi − λ∗⊤ I ∗ fI ∗ (Xi)) is exactly
+V = Var(Y ) + E
+[
+R∗2 i
+( 1
+π∗(Xi) − 1
+)]
+= Var(Y ) + E
+[ R∗2 i (1 − π∗(Xi))
+π∗(Xi)
+]
+,
+14
+which already matches the form of VN derived in Step 2: both have a leading Var(Y ) term plus
+a residual-variance term involving 1/π − 1. We can therefore proceed directly to comparing the
+residual terms without any further rewriting of V .
+With both quantities in the same form, the difference is:
+VN − V = E
+[ ˆR2 i (1 − ˆπ(Xi))
+ˆπ(Xi)
+⏐⏐⏐⏐⏐ FN ] − E [ R∗2 i (1 − π∗(Xi)) π∗(Xi) ] . (13)
+Define w(x, π) = (1 − π(x))/π(x) for shorthand. We decompose the difference into a sampling-
+weight term and a residual term:
+VN − V = E
+[ ˆR2 i (w(Xi, ˆπ) − w(Xi, π∗)) ] | {z }
+(A)
++ E
+[
+( ˆR2 i − R∗2 i ) w(Xi, π∗) ] | {z }
+(B)
+, (14)
+where all expectations are over (Xi, Yi) ∼ PX,Y with nuisance parameters held fixed (i.e., conditional
+on FN ).
+Bounding (A): Since w(x, π) = (1 − π)/π, we have
+|w(Xi, ˆπ) − w(Xi, π∗)| =
+⏐⏐⏐⏐ 1 ˆπ(Xi) − 1 π∗(Xi) ⏐⏐⏐⏐ · |1| = |π∗(Xi) − ˆπ(Xi)| ˆπ(Xi) π∗(Xi) ≤ |ˆπ(Xi) − π∗(Xi)| π2 min .
+Therefore:
+|A| ≤ 1 π2 min E [ ˆR2 i · |ˆπ(Xi) − π∗(Xi)| ⏐⏐ FN ]
+≤ 1 π2 min ( E[ ˆR4 i | FN ] )1/2 ∥ˆπ − π∗∥L2 (PX ), (Cauchy–Schwarz)
+where the conditional fourth moment E[ ˆR4 i | FN ] is bounded in probability: by assumption (ii), ˆλ converges and is therefore stochastically confined to a compact set, so assumption (i) gives that
+E[ ˆR4 i | FN ] is bounded in probability. The second factor vanishes by assumption (ii). The product
+of a bounded-in-probability term with one that vanishes in probability vanishes in probability, so
+A
+p
+−→ 0.
+Bounding (B): Since w(Xi, π∗) ≤ 1/πmin, we have |B| ≤ 1 πmin E[| ˆR2 i − R∗2 i |]. We decompose by
+the event { ˆI(Xi) = I ∗(Xi)}:
+|B| ≤ 1 πmin E [ | ˆR2 i −R∗2 i |·1{ ˆI(Xi) = I ∗(Xi)} ] + 1 πmin E [ | ˆR2 i −R∗2 i |·1{ ˆI(Xi) ̸= I ∗(Xi)} ] =: B1+B2.
+For B1: on the event { ˆI(Xi) = I ∗(Xi)}, both residuals use the same predictor subset, so ˆRi − R∗ i =
+(λ∗ I ∗ − ˆλI ∗ )⊤fI ∗ (Xi). Factoring the difference of squares:
+| ˆR2 i − R∗2 i | = | ˆRi − R∗ i | · | ˆRi + R∗ i | = |(ˆλI ∗ − λ∗ I ∗ )⊤fI ∗ (Xi)| · |2Yi − (ˆλI ∗ + λ∗ I ∗ )⊤fI ∗ (Xi)|.
+By Cauchy–Schwarz, B1 ≤ CN maxI ∥ˆλI − λ∗ I ∥, where CN is bounded in probability by assump-
+tions (i)–(ii). Since the candidate family is finite, assumption (ii) gives maxI ∥ˆλI − λ∗ I ∥ p −→ 0, so
+B1
+p
+−→ 0.
+For B2: by Cauchy–Schwarz,
+B2 ≤ 1 πmin ( E[( ˆR2 i − R∗2 i )2] )1/2 ( PX ( ˆI(X) ̸= I ∗(X)) )1/2 .
+The first factor is bounded in probability by the moment assumptions and weight convergence; the
+second vanishes by assumption (ii). Therefore B
+p
+−→ 0, and hence VN
+p
+−→ V .
+15
+Step 4: Unconditional Convergence
+We have established:
+1. √n(ˆθ − θ∗) | FN d −→ N (0, VN ) (Step 2, Eq. (12))
+2. VN
+p
+−→ V (Step 3)
+We now lift to unconditional convergence. Let Zn = √n(ˆθ − θ∗). The conditional convergence in (1)
+implies that the conditional characteristic function converges:
+E
+[
+eitZn | FN ] p −→ e−t2 VN /2
+for each t ∈ R. Since VN
+p
+−→ V by (2), we have e−t2 VN /2 p −→ e−t2 V /2. Taking unconditional
+expectations via the tower property:
+E
+[
+eitZn ] = E [ E[eitZn | FN ] ] → e−t2 V /2,
+where boundedness by 1 converts convergence in probability of the conditional characteristic functions
+into convergence of their expectations. The right-hand side is the characteristic function of N (0, V ),
+so by Lévy’s continuity theorem:
+√n(ˆθ − θ∗) d −→ N (0, V ).
+This completes the proof.
+B Proof of Corollary 1 (Valid Confidence Intervals)
+We can now use the result from Theorem 1 to prove Corollary 1.
+Proof. The proof requires showing ˆσ2 p −→ V , after which the result follows from Theorem 1 by
+Slutsky’s theorem. The conditional framework makes this straightforward.
+Step 1: Conditional law of large numbers.
+Conditional on FN , the increments {∆i}n i=1 are i.i.d. with
+E[∆i | FN ] = θ∗, Var(∆i | FN ) = VN ,
+as established in the proof of Theorem 1.
+Rewrite the variance estimator as
+ˆσ2 = 1 n
+n∑
+i=1
+(∆i)2 − ˆθ2.
+Since the {∆i} are conditionally i.i.d. and E[(∆i)4 | FN ] < ∞ (verified in the Theorem 1 proof),
+the conditional law of large numbers (LLN) gives:
+1
+n
+n∑
+i=1
+(∆i)2
+⏐⏐⏐⏐ FN p −→ E[(∆i)2 | FN ] = VN + (θ∗)2, (15)
+ˆθ2
+⏐⏐⏐⏐ FN p −→ (θ∗)2. (16)
+Equation (16) follows because ˆθ | FN p −→ θ∗ (immediate from the conditional CLT with √n-scaling,
+or directly from the conditional LLN applied to ˆθ itself). Subtracting:
+ˆσ2
+⏐⏐⏐⏐ FN p −→ VN . (17)
+Step 2: From conditional to unconditional consistency.
+16
+From the proof of Theorem 1 (Step 3), we have VN
+p
+−→ V . Combining with (17):
+For any ε > 0,
+P (|ˆσ2 − V | > ε) ≤ P (|ˆσ2 − VN | > ε/2) + P (|VN − V | > ε/2).
+For the first term, condition on FN :
+P (|ˆσ2 − VN | > ε/2) = E [ P (|ˆσ2 − VN | > ε/2 | FN ) ] → 0,
+since the conditional fourth-moment bound gives a conditional deviation probability tending to zero
+in probability, and boundedness by 1 gives convergence of its expectation. The second term vanishes
+by VN
+p
+−→ V . Therefore
+ˆσ2 p −→ V.
+Step 3: Slutsky’s theorem. From Theorem 1: √n(ˆθ − θ∗) d −→ N (0, V ). From Step 2: ˆσ2 p −→ V ,
+hence ˆσ
+p
+−→
+√
+V > 0 under the corollary’s nondegeneracy assumption. By Slutsky’s theorem:
+√n(ˆθ − θ∗)
+ˆσ
+d
+−→ N (0, 1).
+Therefore
+lim
+n→∞
+P (θ∗ ∈ Cα) = lim n→∞ P
+(⏐⏐⏐⏐⏐ √n(ˆθ − θ∗) ˆσ ⏐⏐⏐⏐⏐ ≤ z1−α/2 ) = 1 − α.
+C Derivation of Optimality Conditions
+We derive the conditional optimality conditions stated in Section 3. Each update is derived with
+the other quantities fixed. The joint objective is not jointly convex in the sampling probabilities
+and prediction weights, and these conditions characterize the individual updates without certifying
+the solution of the joint problem. In practice, refitting the uncertainty surrogates between updates
+also requires checking calibration convergence. We use the shorthand rI (x) = E[(Y − λ⊤ I fI (x))2 |
+X = x] for the conditional residual second moment throughout this section. The Lagrangian for the
+constrained optimization (3) is
+L = 1 n E [ rI(X)(X) ( 1 πI(X)(X) − 1 )] + µ ( E [ cI(X) + πI(X)(X) clabel ] − b ) .
+C.1 Optimal sampling probability π∗
+The π-dependent terms of the Lagrangian are
+Lπ = 1 n E [ rI (X) πI (X) ] + µ E[πI (X) clabel] ,
+where we used the tower property to write E[(Y − λ⊤ I fI )2/πI (X)] = E[rI (X)/πI (X)] since πI is
+a function of X alone. Perturbing πI (x) → πI (x) + ε η(x) and differentiating at ε = 0:
+d
+dε Lπ
+⏐⏐⏐⏐
+ε=0
+= E
+[(
+− rI (X) n πI (X)2 + µ clabel
+)
+η(X)
+]
+= 0.
+Since this must hold for all perturbations η, the integrand vanishes pointwise, giving
+rI (x)/(n πI (x)2) = µ clabel. Solving yields Eq. (5):
+π∗ I (x) =
+√
+rI (x)
+n µ clabel
+,
+where µ is chosen to satisfy the budget constraint. The unconstrained pointwise minimizer π∗ I
+may exceed 1 on instances with sufficiently large rI (x). The feasible projection onto (0, 1] is the
+clipped probability ˆπI (x) = min(1, π∗ I (x)) (Eq. (6)); on the deterministic set {ˆπI = 1} the variance
+contribution rI (x)(1/ˆπI − 1) vanishes, recovering exact PPI on those instances. We use ˆπI in all
+downstream substitutions.
+17
+C.2 Combination weights for fixed routing and sampling
+For a fixed routing rule and fixed sampling probabilities, the part of the Lagrangian depending on λI
+is
+1
+n E
+[
+1{I(X) = I}
+( 1
+ˆπI (X) − 1
+)
+(Y − λ⊤ I fI (X))2
+]
+.
+Differentiating gives Eq. (7). This is a convex weighted least-squares problem because its weights
+are nonnegative; the solution is unique if the weighted design moment matrix is positive definite.
+Instances outside the routed subset, and instances labeled with probability one, have zero weight.
+The default implementation instead fits each candidate subset on all calibration cases with weights
+1/ˆπI − 1, to retain information when a subset receives few routed cases. This all-case update is a
+practical surrogate and does not satisfy the routed condition in general. The optional indicator-fit
+variant uses the routed weights directly.
+C.3 Lagrange multiplier µ
+The budget constraint with the deployed clipped probability is
+E
+[
+cI(X) + clabel ˆπI(X)(X)
+]
+= b (Eq. (8)),
+when the expected-cost constraint is active and equality is attainable. With fixed residual functions,
+expected cost is non-increasing in µ; bisection retains the feasible endpoint if discrete routing changes
+cause a jump. Substituting the unclipped π∗ I (assuming no instance clips and a fixed predictor subset
+is used) yields the algebraic identity
+E[cI ] +
+√ clabel
+nµ E
+[√
+rI (X)
+]
+= b,
+which solves to the closed form
+µ = clabel
+n
+
+
+E
+[√
+rI (X)
+]
+b − E[cI ]
+
+
+2
+,
+requiring b > E[cI ] (the per-instance budget exceeds the expected prediction cost). This closed form
+is exact only when no instance clips and a single fixed subset is used. In the general AM-PPI setting,
+the optimal subset I ∗(x; µ) depends on µ via Eq. (9), so the right-hand side E[ √ rI ∗ (X;µ)(X)]
+depends on µ and the expression is a fixed-point equation rather than an algebraic closed form.
+Algorithm 1 therefore searches for a feasible multiplier numerically, allowing slack when routing
+changes discontinuously.
+C.4 Optimal predictor assignment I ∗
+The subset assignment I is a function of X. Conditioning on X = x, and writing the cost in terms of
+the deployed clipped probability ˆπI , the per-instance Lagrangian cost of choosing predictor subset I
+is
+ℓI (x) = rI (x) n ( 1 ˆπI (x) − 1 ) + µ cI + µ clabel ˆπI (x),
+which is the form used in Eq. (9). The optimal assignment selects the subset minimizing ℓI (x) at
+each x.
+Two regimes. On the unclipped set {ˆπI (x) < 1}, substituting ˆπI = π∗ I = √ rI /(nµclabel) gives
+rI (x)
+n
+( 1
+π∗ I (x) − 1
+)
+=
+√µclabel√n √ rI (x) − rI (x) n ,
+µ clabel π∗ I (x) =
+√µclabel√n √ rI (x),
+so the cost simplifies to
+ℓI (x) = 2√µclabel√n √ rI (x) − rI (x) n + µ cI ,
+18
+which is monotonically increasing in
+√
+rI (x) on {ˆπI < 1} (i.e., for
+√
+rI (x) ≤ √nµclabel). On
+the deterministic set {ˆπI (x) = 1}, the variance contribution vanishes and ℓI (x) = µ(cI + clabel), a
+constant in rI . Combining the two regimes, the unified expression in Eq. (9) is non-decreasing in
+rI (x) across the entire range.
+D Two-population model advantage analysis
+To develop intuition around when two predictors with differing costs and strengths provide a statistical
+advantage over a single predictor, we derive a closed-form variance ratio between ASI [Zrnic and
+Candès, 2024a] and AM-PPI under a simplified two-population model. Consider k = 2 predictors
+with costs c1 < c2. A fraction p of instances are “easy” (all predictors achieve small residual variance
+re) and a fraction 1 − p are “hard” (the cheap predictor has residual variance rh on hard examples,
+whereas the expensive predictor achieves rh(1 − δ) for δ ∈ [0, 1]). In this example, AM-PPI has
+access to two predictors while ASI commits to a single predictor j for all instances under each
+test scenario. Here we define the average root residual as Sj = p√rj,e + (1 − p)√rj,h. For this
+illustration, the singleton uses unit prediction weight and oracle uncertainty
+√
+rj (x), without clipping
+or uniform mixing; this idealization differs from the practical ASI baselines. Its variance is:
+Var(ˆθASI,j ) = 1 n Var(Y ) + 1 n
+[
+S2 j · clabel
+b − cj
+− Tj
+]
+, (18)
+where Tj := E[rj ] = p rj,e + (1 − p) rj,h. The variance consists of a tradeoff between the residual
+Sj and budget-related factors. AM-PPI navigates this tradeoff by routing easy instances to the cheap
+predictor and hard instances to the expensive one. The average model cost is Croute = p c1 +(1−p) c2,
+and the variance is:
+Var(ˆθAM-PPI) = 1 n Var(Y ) + 1 n [ S2 2 · clabel b − Croute − T2 ] . (19)
+Note that the AM-PPI residual in the two-population model is equal to S2; the population of easy
+examples p are routed to the easy model with variance re and likewise for the hard instances yielding
+an average root residual of p√re + (1 − p) √ rh(1 − δ) = S2. Since Croute < c2, AM-PPI retains
+more budget for labels than ASI with the expensive predictor. In the tight-budget regime where active
+sampling dominates (π∗ ≪ 1, so E[r/π∗] ≫ E[r]), the Var(Y ) − Tj terms in Eqs. (18)–(19) are
+sub-leading relative to the budget-amplified residual term, and the variance ratio simplifies to a pure
+budget-savings form. We now analyze this ratio of AM-PPI relative to ASI.
+Case 1: ASI uses the expensive predictor. The variance ratio (ASI/AM-PPI) simplifies to a pure
+budget-savings ratio. With a normalized model budget φ = c2/b and c1 ≪ c2:
+R2 ≈ 1 + p φ 1 − φ . (20)
+R2 depends only on the fraction of easy instances p in the dataset and the budget fraction φ. In this
+case, AM-PPI improves upon ASI (R2 > 1) as the number of easy examples in the dataset and the
+cost of the expensive model increases. Figure 2 (left) visualizes the CI width reduction.
+Case 2: ASI uses the cheap predictor. Unlike Case 1, the variance ratio reflects a tradeoff between
+variance reduction due to model performance and model cost. Assuming re ≪ rh and c1 ≪ c2, the
+ratio simplifies to:
+R1 ≈ 1 − (1 − p) φ 1 − δ . (21)
+AM-PPI improves upon ASI (R1 > 1) precisely when δ > (1 − p)φ, i.e., the per-hard-instance
+variance gain exceeds the budget cost. Figure 2 (right) visualizes this region at p = 0.5; from Eq. 21,
+increasing p shrinks the (1 − p)φ threshold and further expands the region in which AM-PPI improves
+upon ASI.
+19
+Figure 2: CI width reduction (%) under the two-population model. Left: Case 1 (AM-PPI versus ASI
+using the expensive predictor) depends only on the fraction of easy examples p and φ = c2/b. Right:
+Case 2 at p = 0.5 (AM-PPI versus ASI using the cheap predictor) under c1 ≪ c2 and re ≪ rh;
+AM-PPI improves upon ASI where δ > (1 − p)φ. Negative reductions are displayed as zero, so zero
+color does not distinguish parity from a loss.
+E Experimental details
+This section contains details regarding the experiments described in Section 5.
+Data splits. Separate datasets are used for predictor training, inference-policy calibration, and final
+evaluation. Synthetic regression uses a 60/20/20 split, MIMIC a 40/30/30 split, Adult uses a 50/25/25
+split, and Bank Marketing uses a 50/25/25 split. All splits preserve observed outcome frequencies
+without balancing. Splits are at the row level. MIMIC original/perturbed records can cross splits, so
+those results do not establish generalization to independent patients. Adult targets the unweighted
+empirical record distribution and Bank targets the historical campaign mixture.
+MIMIC predictor uncertainty. The cached MIMIC predictors provide a binary prediction and
+an ordinal certainty score s ∈ {1, 2, 3} for each of the 2,551 rows. For the ASI baselines, we map
+certainty scores 1, 2, 3 to probabilities 0.6, 0.8, 1.0 when the predicted class is one and to 0.4, 0.2, 0.0
+when it is zero. These mapped probabilities are used in both the ASI estimator and its uncertainty rule
+u(x) = min{f (x), 1 − f (x)}. The sampling mixture parameter τ is tuned on the calibration split.
+Number of trials. Table 1 is across 1,175 trials. Figure 1 curves use 2,000 trials for synthetic
+regression and 1,000 each for MIMIC, Adult, and Bank. Each trial resamples test rows with
+replacement and draws labels independently, holding calibration fixed. Coverage is measured against
+the original test-set mean and therefore assesses the empirical distribution. Per-trial widths and
+coverage indicators yield the mean curves and ±1 SEM bands in Figure 1.
+Per-method viability cutoff. The main plots use a minimum realized label count of 20 for MIMIC,
+10 for Adult and Bank, and 7 for synthetic regression. Individual trials below this cutoff are excluded,
+and a budget is displayed only if enough trials remain. A method must also meet the estimated
+affordability threshold B ≥ cI ntest + nminclabel, using its fixed predictor cost for singleton methods
+and the mean of the cheap and expensive costs as an approximation for AM-PPI. These are reporting
+filters, not a guarantee that each Bernoulli draw acquires the minimum number of labels. Consequently,
+displayed coverage is conditional on the retained trials.
+ASI baseline. ASI follows the authors’ batch-mode notebooks [Zrnic and Candès, 2024a], with
+unit prediction weight λ = 1 and ˆθASI = n−1 ∑ i[f (Xi) + (Yi − f (Xi))ξi/π(Xi)]. Write q = (B − cI ntest)/(clabelntest) for the remaining label-budget fraction. The policy is π(x) = clip((1 −
+τ )ˆηu(x) + τ q, 0, 1), where ˆη = q/¯u is normalized separately on the calibration and deployment
+batches. For binary outcomes, predictor uncertainty is u(x) = min{f (x), 1 − f (x)}; τ minimizes
+20
+the calibration mean of (Y − f )2/π over 100 equally spaced values in [0.01, 0.99]. For synthetic
+regression, the reference census recipe fits predictor-specific absolute errors |Y − f (X)| with
+XGBoost (reg:absoluteerror, depth 7, learning rate 0.3, 2,000 rounds) and fixes τ = 0.001. This
+uncertainty fit is separate from the squared-residual surrogates of AM-PPI and never uses AM-PPI
+weights. Clipping the policy can leave part of the requested label budget unused.
+Uncertainty model architecture. Each ˆuI (x) is derived from a gradient boosting regressor (sklearn
+GradientBoostingRegressor) trained on the calibration split to predict the squared residual
+(Y − ˆλ⊤ I fI (X))2 from the raw covariates X, so that the fitted mean estimates the conditional residual
+second moment rI (x) directly and ˆuI (x) is the square root of the (nonnegativity-clipped) fit (using
+11 lightweight summary features for MIMIC, 12 encoded attributes for Adult, and 19 for Bank).
+Hyperparameters are selected once by 3-fold cross-validation with negative mean absolute error as
+the score and reused during refinement. Synthetic regression uses nestimators ∈ {25, 50, 100}, depths
+{2, 6, 8}, and learning rates {0.05, 0.1}; Adult uses estimators {25, 50}, depths {2, 3}, and learning
+rate 0.05; Bank fixes 50 depth-2 trees and learning rate 0.05. Calibration runs for at most 50 sweeps
+and stops when relative parameter drift is below 10−3 or ceases improving and the multiplier is
+re-solved after the final uncertainty fit.
+Adult features and predictor training. The 48,842 source records retain missing categorical
+values as a separate category; category encoding and numeric median imputation are fitted on training
+rows only. We exclude the survey-weight field fnlwgt and the redundant education string. The
+demographic features contain age, education number, marital status, relationship, race, and sex. The
+employment features contain work class, occupation, capital gain, capital loss, hours per week, and
+native country. Both classifiers use learning rate 0.05 and natural training frequencies. To keep the
+simulations manageable, we limited the calibration and test sets to 2,400 rows each. The final grid
+contains 12 budgets equal to 0.005ntest plus geometrically spaced label allowances from 0.025ntest
+to 0.20ntest, giving B ∈ [72, 492].
+Bank features and predictor training. The cheap predictor uses age, job, marital status, education,
+credit default, housing loan, and personal loan. The expensive predictor adds contact context,
+campaign history, and economic indicators, with call duration excluded from both predictors and
+the router. Categorical encodings use training rows only and unseen categories map to a fixed
+sentinel. Both classifiers use learning rate 0.05 and observed class frequencies, without training
+subsampling or probability distortion. The 12 final budgets equal 0.05ntest plus geometrically spaced
+label allowances from 0.03ntest to 0.35ntest, giving B ∈ [823.76, 4118.80].
+Compute resources. AM-PPI and ASI results were generated using a single Apple M3 Pro CPU.
+LLM predictions were generated using 4×144 GB H200 and 1×96 GB H100.
+F Comparisons
+This appendix describes the additional methods included in the overall comparison in Table 1.
+Dataset-specific ranks, empirical coverage summaries, and paired Cascade comparisons appear in
+Appendix G.1.
+AM-PPI-1 (expensive / cheap). AM-PPI restricted to a single fixed predictor (|I| = 1). These
+variants inherit the WLS combination weight λ from Eq. (7) and the optimal clipped sampling rule
+of Eq. (6), using learned residual uncertainty and tuned weights. Comparing them with AM-PPI
+assesses the effect of allowing additional candidate subsets and routing; comparing them with ASI
+assesses the different weighting and uncertainty policies at a fixed predictor.
+PPI and PPI++ (expensive / cheap). Each variant queries one fixed predictor on every deployment
+instance and uses uniform label sampling from the remaining budget. PPI fixes its prediction weight
+at one and PPI++ tunes the weight [Angelopoulos et al., 2023b]. Both predictor identities are retained
+when their query costs tie.
+Intercept variants and Cascade. Intercept variants fit λ0 + λ⊤ I fI (x) jointly in the weighted update.
+Cascade queries the cheap predictor on every instance, escalates a calibration-tuned fraction of the
+21
+most uncertain cases to the expensive predictor, and then samples labels actively. Both query costs
+are charged on escalated instances.
+G Additional experiments and calibration checks
+G.1 Expanded comparisons
+AM-PPI and ASI comparison details. Comparisons per dataset with AM-PPI routing percentages
+are included here. Width SE is the sample standard deviation divided by the square root of the
+retained trial count; coverage SE is the binomial Monte Carlo error. A dash denotes unavailable
+archived diagnostics. The minimum labeling probability floor of 1% (discussed in Appendix H) can
+cause overspending at very low budgets.
+Table 2: AM-PPI Monte Carlo precision, realized label counts, and calibration routing shares on
+Synthetic regression.
+Budget Trials Width SE Coverage SE Labels (SD) Cheap only (%) Expensive only (%) Both (%)
+75.0 2000 0.0022 0.007 47.7 (6.8) 100.0 0.0 0.0
+124.0 2000 0.00099 0.007 81.8 (9.1) 98.1 1.9 0.0
+172.9 2000 0.00068 0.007 112.5 (10.3) 94.0 6.0 0.0
+221.9 2000 0.0011 0.007 144.5 (11.8) 88.3 11.7 0.0
+270.8 2000 0.0012 0.006 171.3 (12.9) 80.4 19.6 0.0
+319.8 2000 0.00087 0.007 196.7 (13.4) 73.5 26.5 0.0
+368.8 2000 0.00087 0.007 229.4 (14.6) 67.8 32.2 0.0
+417.7 2000 0.0007 0.007 262.7 (15.6) 62.9 37.1 0.0
+466.7 2000 0.00072 0.007 295.4 (16.2) 57.6 42.4 0.0
+515.6 2000 0.00061 0.007 335.5 (17.4) 54.3 45.7 0.0
+564.6 2000 0.00052 0.007 374.9 (17.8) 50.9 49.1 0.0
+613.5 2000 0.00062 0.007 413.8 (18.2) 48.1 51.9 0.0
+662.5 2000 0.00042 0.006 457.4 (18.9) 46.7 52.7 0.6
+711.5 2000 0.00051 0.007 502.3 (19.7) 45.3 53.0 1.6
+760.4 2000 0.00047 0.007 543.4 (20.5) 43.5 54.8 1.7
+809.4 2000 0.0004 0.007 589.7 (20.8) 42.4 55.9 1.7
+858.3 2000 0.00029 0.007 621.2 (21.1) 37.0 61.2 1.8
+907.3 2000 0.00051 0.007 668.6 (20.9) 36.9 61.2 1.9
+956.2 2000 0.00025 0.007 710.7 (21.7) 33.9 64.1 2.0
+1005.2 2000 0.00023 0.007 742.4 (22.3) 28.2 69.5 2.2
+1054.2 2000 0.00035 0.007 791.3 (21.3) 28.6 69.3 2.0
+1103.1 2000 0.00035 0.007 834.0 (21.5) 26.4 71.5 2.1
+1152.1 2000 0.00051 0.007 888.1 (21.9) 28.0 70.0 2.0
+1201.0 2000 0.00043 0.007 941.2 (22.3) 29.3 68.7 2.0
+1250.0 2000 0.00048 0.006 989.0 (21.9) 28.8 69.3 1.9
+22
+Table 3: ASI Monte Carlo errors and realized gold-label counts on Synthetic regression. Label counts
+report the retained-trial mean with sample standard deviation in parentheses.
+Budget Cheap width SE Exp. width SE Cheap cov. SE Exp. cov. SE Cheap labels (SD) Exp. labels (SD)
+75.0 0.0034 – 0.0066 – 34.9 (5.9) –
+124.0 0.0079 – 0.0066 – 82.9 (8.9) –
+172.9 0.0024 – 0.0070 – 131.9 (11.3) –
+221.9 0.0007 – 0.0071 – 180.6 (12.6) –
+270.8 0.00087 – 0.0069 – 230.1 (14.4) –
+319.8 0.0023 – 0.0070 – 278.7 (15.8) –
+368.8 0.002 0.031 0.0066 0.0069 328.1 (17.1) 19.9 (4.5)
+417.7 0.0014 0.014 0.0070 0.0065 377.4 (17.8) 69.1 (8.3)
+466.7 0.0017 0.0038 0.0065 0.0066 425.8 (18.9) 118.4 (10.5)
+515.6 0.0019 0.0055 0.0067 0.0067 475.3 (19.9) 166.9 (12.6)
+564.6 0.0013 0.0033 0.0068 0.0068 524.9 (20.9) 215.7 (13.4)
+613.5 0.0021 0.0047 0.0065 0.0067 572.4 (21.5) 265.1 (14.7)
+662.5 0.0025 0.0027 0.0069 0.0069 621.8 (22.4) 314.1 (15.4)
+711.5 0.00081 0.0096 0.0071 0.0068 671.4 (22.0) 363.1 (16.4)
+760.4 0.0011 0.0036 0.0067 0.0068 720.1 (22.9) 411.9 (17.7)
+809.4 0.00081 0.012 0.0067 0.0069 768.1 (22.7) 460.7 (18.4)
+858.3 0.0012 0.0021 0.0067 0.0069 818.1 (23.9) 509.9 (17.7)
+907.3 0.0012 0.0024 0.0066 0.0067 866.7 (23.8) 559.0 (18.9)
+956.2 0.0012 0.0063 0.0069 0.0067 915.7 (24.8) 606.8 (18.7)
+1005.2 0.0011 0.0055 0.0066 0.0066 963.8 (24.4) 654.8 (19.3)
+1054.2 0.00093 0.0052 0.0064 0.0065 1011.8 (24.4) 702.0 (19.3)
+1103.1 0.00095 0.0048 0.0067 0.0069 1060.7 (24.9) 750.4 (19.5)
+1152.1 0.00098 0.0045 0.0068 0.0066 1107.6 (25.7) 796.4 (19.4)
+1201.0 0.00099 0.0047 0.0068 0.0067 1156.8 (24.8) 843.1 (19.7)
+1250.0 0.00094 0.0044 0.0068 0.0065 1202.7 (25.6) 887.5 (19.8)
+23
+Table 4: AM-PPI Monte Carlo precision, realized label counts, and calibration routing shares on
+MIMIC.
+Budget Trials Width SE Coverage SE Labels (SD) Cheap only (%) Expensive only (%) Both (%)
+125.0 1000 0.00092 0.009 48.0 (6.7) 100.0 0.0 0.0
+132.4 1000 0.00083 0.009 54.8 (7.2) 99.5 0.5 0.0
+139.7 1000 0.00076 0.010 59.8 (7.4) 97.1 2.9 0.0
+147.1 1000 0.00068 0.010 61.9 (7.4) 91.2 8.8 0.0
+154.4 1000 0.0007 0.009 62.5 (7.7) 83.8 16.2 0.0
+161.8 1000 0.00068 0.010 64.0 (7.9) 78.8 21.2 0.0
+169.1 1000 0.00065 0.009 66.0 (7.9) 74.8 25.2 0.0
+176.5 1000 0.00062 0.009 70.4 (8.2) 68.8 31.2 0.0
+183.8 1000 0.00056 0.010 75.6 (8.7) 65.4 34.6 0.0
+191.2 1000 0.00051 0.010 81.1 (8.6) 63.1 36.9 0.0
+198.5 1000 0.00048 0.009 84.1 (8.7) 59.2 40.8 0.0
+205.9 1000 0.00047 0.010 85.6 (8.9) 54.8 45.2 0.0
+213.2 1000 0.00051 0.010 85.6 (9.0) 44.2 55.8 0.0
+220.6 1000 0.00044 0.010 88.7 (9.1) 43.4 56.6 0.0
+227.9 1000 0.00056 0.010 92.0 (9.0) 32.9 67.1 0.0
+235.3 1000 0.00054 0.010 95.9 (9.2) 29.8 70.2 0.0
+242.6 1000 0.00047 0.010 102.3 (9.5) 27.2 72.8 0.0
+250.0 1000 0.00045 0.009 105.9 (9.5) 26.0 73.5 0.5
+257.4 1000 0.00032 0.010 109.8 (9.7) 24.6 75.0 0.4
+264.7 1000 0.00033 0.010 113.7 (10.0) 21.0 78.0 0.9
+272.1 1000 0.00029 0.010 121.0 (9.9) 20.1 79.9 0.0
+279.4 1000 0.00028 0.010 127.7 (10.9) 19.6 80.4 0.0
+286.8 1000 0.00027 0.009 129.8 (10.4) 14.1 84.2 1.7
+294.1 1000 0.00032 0.010 139.7 (10.5) 12.3 87.6 0.1
+301.5 1000 0.00024 0.010 141.7 (10.8) 10.3 87.1 2.6
+308.8 1000 0.00025 0.010 147.4 (10.9) 9.5 87.6 2.9
+316.2 1000 0.00022 0.009 153.5 (11.3) 8.5 87.1 4.4
+323.5 1000 0.00019 0.010 162.5 (11.1) 8.4 91.6 0.0
+330.9 1000 0.00021 0.010 167.2 (11.0) 7.8 87.3 4.8
+338.2 1000 0.00017 0.010 175.3 (11.7) 5.5 94.5 0.0
+345.6 1000 0.00022 0.010 188.0 (11.5) 9.7 90.3 0.0
+352.9 1000 0.0002 0.009 190.7 (11.6) 10.3 89.5 0.1
+360.3 1000 0.00019 0.009 199.3 (11.9) 10.3 89.5 0.1
+367.6 1000 0.00019 0.009 207.8 (12.1) 11.0 89.0 0.0
+375.0 1000 0.00018 0.010 216.0 (12.1) 10.8 89.0 0.1
+24
+Table 5: ASI Monte Carlo errors and realized gold-label counts on MIMIC.
+Budget Cheap width SE Exp. width SE Cheap cov. SE Exp. cov. SE Cheap labels (SD) Exp. labels (SD)
+125.0 0.001 – 0.0097 – 48.4 (6.7) –
+132.4 0.00089 – 0.0089 – 54.9 (7.0) –
+139.7 0.00077 – 0.0096 – 62.7 (7.5) –
+147.1 0.00069 – 0.0094 – 69.6 (7.9) –
+154.4 0.00062 – 0.0097 – 76.6 (8.5) –
+161.8 0.00056 – 0.0096 – 85.0 (8.6) –
+169.1 0.0005 – 0.0094 – 91.8 (8.7) –
+176.5 0.00045 – 0.0092 – 98.7 (9.0) –
+183.8 0.00043 0.0098 0.0102 0.0293 106.8 (9.9) 21.7 (2.0)
+191.2 0.0004 0.0029 0.0097 0.0120 114.4 (9.9) 24.2 (3.2)
+198.5 0.00036 0.0017 0.0097 0.0111 121.6 (10.4) 30.1 (5.0)
+205.9 0.00034 0.0014 0.0101 0.0111 129.0 (10.5) 36.9 (5.8)
+213.2 0.00032 0.0011 0.0100 0.0112 136.1 (10.5) 44.3 (6.6)
+220.6 0.0003 0.00094 0.0094 0.0106 143.1 (10.8) 51.9 (6.8)
+227.9 0.00027 0.00079 0.0090 0.0106 150.3 (10.9) 59.1 (7.5)
+235.3 0.00026 0.00065 0.0091 0.0093 157.5 (11.0) 66.3 (7.9)
+242.6 0.00025 0.0006 0.0094 0.0097 165.9 (11.3) 74.2 (7.8)
+250.0 0.00023 0.00057 0.0094 0.0108 172.9 (11.8) 81.1 (8.7)
+257.4 0.00022 0.00049 0.0093 0.0097 180.7 (12.1) 88.0 (8.8)
+264.7 0.00021 0.00044 0.0092 0.0098 188.0 (12.0) 96.6 (9.3)
+272.1 0.0002 0.00041 0.0101 0.0101 195.1 (12.0) 102.5 (9.7)
+279.4 0.00019 0.00037 0.0097 0.0097 202.1 (12.1) 109.8 (9.8)
+286.8 0.00018 0.00034 0.0094 0.0094 210.0 (12.4) 118.0 (9.9)
+294.1 0.00017 0.00031 0.0096 0.0096 216.9 (12.8) 125.4 (10.2)
+301.5 0.00016 0.00032 0.0093 0.0097 224.0 (12.7) 131.6 (10.8)
+308.8 0.00015 0.00028 0.0090 0.0101 231.9 (12.3) 140.2 (10.8)
+316.2 0.00014 0.00025 0.0096 0.0093 239.1 (12.3) 146.2 (11.0)
+323.5 0.00015 0.00024 0.0095 0.0101 246.7 (13.3) 154.9 (11.0)
+330.9 0.00013 0.00023 0.0095 0.0097 253.4 (12.9) 161.5 (11.2)
+338.2 0.00014 0.00021 0.0099 0.0091 260.5 (13.1) 169.2 (11.8)
+345.6 0.00013 0.00019 0.0098 0.0097 267.8 (13.1) 176.8 (11.1)
+352.9 0.00012 0.00018 0.0098 0.0099 275.2 (13.4) 183.5 (12.0)
+360.3 0.00012 0.00017 0.0099 0.0097 283.2 (12.9) 190.9 (12.0)
+367.6 0.00011 0.00017 0.0095 0.0098 290.3 (13.7) 198.7 (11.6)
+375.0 0.0001 0.00016 0.0088 0.0096 298.3 (13.0) 205.6 (12.3)
+Table 6: AM-PPI Monte Carlo precision, realized label counts, and calibration routing shares on
+Adult income.
+Budget Trials Width SE Coverage SE Labels (SD) Cheap only (%) Expensive only (%) Both (%)
+72.0 1000 0.0005 0.010 66.1 (7.9) 76.5 15.0 8.5
+84.5 1000 0.00044 0.010 78.4 (8.8) 72.6 15.4 12.0
+99.6 1000 0.00038 0.010 92.6 (9.2) 71.1 15.5 13.5
+117.8 1000 0.00032 0.009 111.0 (10.3) 67.3 15.8 16.9
+139.8 1000 0.00026 0.009 133.0 (11.5) 61.4 15.8 22.8
+166.4 1000 0.00022 0.009 157.7 (11.9) 54.8 17.3 28.0
+198.5 1000 0.00018 0.009 190.2 (13.0) 53.7 17.0 29.3
+237.3 1000 0.00016 0.009 229.6 (15.1) 51.6 16.2 32.2
+284.2 1000 0.00013 0.010 275.1 (15.5) 48.8 16.5 34.8
+340.9 1000 0.00011 0.010 331.7 (17.5) 46.2 17.3 36.5
+409.3 1000 8.8e-05 0.010 400.3 (17.8) 44.5 17.2 38.2
+492.0 1000 7.2e-05 0.009 482.8 (19.7) 46.2 17.4 36.4
+25
+Table 7: ASI Monte Carlo errors and realized gold-label counts on Adult income.
+Budget Cheap width SE Exp. width SE Cheap cov. SE Exp. cov. SE Cheap labels (SD) Exp. labels (SD)
+72.0 0.00065 0.00071 0.0095 0.0105 69.2 (8.1) 60.0 (7.8)
+84.5 0.00053 0.0006 0.0101 0.0105 81.9 (8.7) 72.5 (8.1)
+99.6 0.00044 0.0005 0.0090 0.0100 97.1 (9.7) 87.0 (8.8)
+117.8 0.00038 0.00041 0.0092 0.0097 114.8 (10.6) 105.2 (10.1)
+139.8 0.0003 0.00032 0.0099 0.0102 136.5 (10.9) 126.3 (10.5)
+166.4 0.00026 0.00028 0.0094 0.0095 163.1 (12.3) 154.1 (11.7)
+198.5 0.00022 0.00022 0.0098 0.0102 195.7 (12.7) 186.0 (13.3)
+237.3 0.00018 0.00018 0.0093 0.0090 234.5 (15.2) 224.9 (14.3)
+284.2 0.00015 0.00015 0.0096 0.0093 280.7 (16.0) 272.1 (15.1)
+340.9 0.00013 0.00012 0.0090 0.0095 338.2 (16.3) 328.0 (16.4)
+409.3 0.00011 9.6e-05 0.0097 0.0092 406.6 (18.3) 396.8 (17.3)
+492.0 8.2e-05 8.4e-05 0.0099 0.0098 488.0 (18.9) 479.7 (19.0)
+Table 8: AM-PPI Monte Carlo precision, realized label counts, and calibration routing shares on
+Bank Marketing.
+Budget Trials Width SE Coverage SE Labels (SD) Cheap only (%) Expensive only (%) Both (%)
+823.8 1000 6.2e-05 0.010 700.2 (25.6) 94.4 5.6 0.0
+901.1 1000 5.3e-05 0.009 774.2 (26.8) 93.5 6.5 0.0
+997.7 1000 4.8e-05 0.009 866.3 (28.5) 92.6 7.4 0.0
+1118.5 1000 4.3e-05 0.010 984.2 (30.5) 92.2 7.8 0.0
+1269.6 1000 3.7e-05 0.009 1136.6 (32.8) 91.6 8.3 0.0
+1458.5 1000 3.1e-05 0.009 1319.3 (34.1) 91.1 8.8 0.0
+1694.6 1000 2.7e-05 0.009 1555.9 (36.2) 90.6 9.4 0.1
+1989.9 1000 2.3e-05 0.009 1848.7 (39.2) 90.5 9.4 0.1
+2359.0 1000 1.9e-05 0.009 2217.5 (42.0) 90.2 9.6 0.1
+2820.5 1000 1.6e-05 0.010 2677.7 (43.1) 90.0 9.8 0.2
+3397.4 1000 1.3e-05 0.010 3258.9 (46.0) 90.0 9.9 0.1
+4118.8 1000 1e-05 0.009 3977.4 (49.0) 90.0 9.9 0.1
+Table 9: ASI Monte Carlo errors and realized gold-label counts on Bank Marketing.
+Budget Cheap width SE Exp. width SE Cheap cov. SE Exp. cov. SE Cheap labels (SD) Exp. labels (SD)
+823.8 6.2e-05 0.00015 0.0095 0.0100 720.8 (25.8) 308.5 (17.6)
+901.1 5.5e-05 0.00012 0.0096 0.0097 797.5 (27.3) 387.0 (19.3)
+997.7 4.9e-05 9.9e-05 0.0092 0.0101 893.6 (29.6) 482.4 (21.3)
+1118.5 4.5e-05 8.3e-05 0.0101 0.0102 1013.1 (30.1) 601.7 (23.9)
+1269.6 3.7e-05 6.3e-05 0.0089 0.0092 1166.5 (30.9) 752.6 (27.2)
+1458.5 3.2e-05 4.8e-05 0.0096 0.0089 1354.4 (32.9) 943.4 (29.3)
+1694.6 2.9e-05 3.8e-05 0.0102 0.0099 1591.3 (37.4) 1181.0 (31.5)
+1989.9 2.4e-05 3.1e-05 0.0094 0.0092 1884.8 (40.2) 1477.2 (36.2)
+2359.0 2.1e-05 2.5e-05 0.0099 0.0097 2257.1 (41.8) 1844.5 (37.0)
+2820.5 1.7e-05 1.9e-05 0.0099 0.0090 2717.5 (43.6) 2305.7 (41.2)
+3397.4 1.2e-05 1.6e-05 0.0086 0.0096 3295.2 (48.6) 2883.6 (44.4)
+4118.8 1.1e-05 1.3e-05 0.0099 0.0101 4015.8 (47.5) 3603.0 (46.4)
+All method comparison details. The overall comparison is reported in Table 1 in the main text and
+the dataset-specific ranks are given below.The randomized comparison draws 3 cost configurations
+per dataset and 4 candidate budgets per configuration, with 25 paired trials per distinct budget. Cheap
+cost is its main-study value times a log-uniform factor in [0.5,2]; the expensive-to-cheap ratio is
+log-uniform in [1,4]. The label allowance is a rounded log-uniform draw between the larger of three
+times the reporting label minimum and 3 percent of the test sample, and 30 percent of the test sample.
+Rank 1 denotes the narrowest interval; widths within 2.5 percent of the narrowest member of a tie
+group share its competition rank. Coverage SD is the standard deviation of scenario-level empirical
+coverages. Average percent improvement versus classical is the arithmetic mean of 100*(classical
+width - method width)/classical width over matched scenario-trial cells and positive values indicate
+narrower intervals.
+26
+Table 10: Average CI-width ranks by dataset (1 = narrowest, ties within 2.5%).
+Method Adult income Bank Marketing MIMIC Regression
+AM-PPI (intercept, ours) 2.70 3.48 3.54 3.27
+AM-PPI (ours) 2.90 3.13 4.85 2.83
+AM-PPI-1 (expensive, ours) 5.18 4.51 6.94 2.62
+Cascade (ours) 3.58 4.51 8.11 4.80
+ASI (expensive) 6.61 4.39 7.60 4.08
+AM-PPI-1 (expensive, intercept, ours) 8.90 4.70 6.89 2.44
+AM-PPI-1 (cheap, intercept, ours) 4.67 5.30 6.76 8.66
+AM-PPI-1 (cheap, ours) 5.49 5.56 9.89 8.61
+Stratified PPI (expensive) 11.92 8.16 5.33 4.63
+PPI++ (expensive) 9.20 8.01 6.17 9.33
+PPI (expensive) 9.62 8.54 8.94 10.40
+ASI (cheap) 6.59 10.39 11.12 9.98
+Stratified PPI (cheap) 11.82 11.84 6.13 12.04
+PPI++ (cheap) 10.15 11.57 6.78 13.51
+PPI (cheap) 10.18 11.02 13.75 13.87
+27
+G.2 Predictor-cost sensitivity
+The cost sweeps reuse each study’s predictors and data splits while varying the expensive-to-cheap
+cost ratio or scaling both costs together.
+Table 11: AM-PPI interval width as a percent of the better true-ASI singleton on MIMIC, by expensive
+predictor cost c2 and total budget B.
+c2 / B 160 185 220 250 280 320 375
+0.1 100.3 94.3 100.7 97.8 101.0 101.2 97.6
+0.15 93.5 98.3 95.1 100.6 95.9 101.2 97.4
+0.22 93.8 89.7 83.3 91.8 92.4 96.5 100.2
+0.28 – 95.9 93.5 91.9 87.2 86.7 93.1
+0.35 – – 95.2 97.1 95.1 92.6 90.4
+Table 12: AM-PPI interval width as a percent of the better true-ASI singleton on Synthetic regression,
+by expensive predictor cost c2 and total budget B.
+c2 / B 75 150 250 400 650 900 1250
+0.01 92.3 92.2 93.7 96.1 84.5 93.4 87.6
+0.025 – 78.6 89.8 94.4 84.6 93.0 87.6
+0.05 – 87.5 82.3 87.9 81.8 93.4 86.3
+0.087 – – 92.0 87.0 83.4 90.2 86.9
+0.1 – – 94.2 89.0 84.6 89.8 84.8
+Table 13: AM-PPI interval width as a percent of the better true-ASI singleton on Adult, by expensive
+predictor cost c2 and total budget B.
+c2 / B 75 100 150 250 350 500 600
+0.001 89.6 89.1 89.6 90.5 91.5 91.7 92.2
+0.002 89.2 89.1 89.4 90.2 91.4 91.5 92.1
+0.0035 88.7 89.9 90.0 89.8 91.1 91.5 92.0
+0.005 89.4 89.8 90.5 90.0 91.2 91.7 92.1
+0.01 91.0 91.2 91.2 90.5 91.9 92.2 92.5
+Table 14: AM-PPI interval width as a percent of the better true-ASI singleton on Bank, by expensive
+predictor cost c2 and total budget B.
+c2 / B 400 600 850 1200 1800 2600 3500
+0.01 100.8 100.9 100.5 101.3 100.9 100.6 100.8
+0.02 90.8 92.6 95.8 99.4 100.1 100.2 100.5
+0.035 91.8 91.9 91.2 91.4 95.4 98.2 99.2
+0.05 92.6 92.5 91.5 91.6 91.9 94.4 96.5
+0.1 – 93.8 92.8 92.4 92.5 92.4 92.9
+28
+G.3 Calibration diagnostics
+Table 15: Calibration stationarity and budget diagnostics across synthetic parameter sweeps. Station-
+arity means relative weight and multiplier drift below 0.05 on each of two further refinement sweeps.
+Diagnostics describe numerical behavior and do not imply an optimization guarantee.
+Sweep Value Runs Stationary Max relative budget gap Max slackness product
+budget_per_instance 0.12 5 5 2.54e-13 2.59e-15
+budget_per_instance 0.2 5 5 2.71e-13 1.46e-15
+budget_per_instance 0.35 5 5 2.22e-13 6.05e-16
+budget_per_instance 0.6 5 5 1.36e-13 2.00e-16
+budget_per_instance 1.0 5 3 3.68e-03 1.33e-06
+budget_per_instance 1.6 5 5 3.69e-01 3.57e-26
+t_max 10 5 4 4.03e-13 1.25e-15
+n 150 5 2 2.47e-13 2.17e-15
+n 400 5 5 2.58e-13 7.23e-16
+n 800 5 5 1.56e-13 2.47e-16
+cost_ratio 1.0 5 5 3.26e-13 6.51e-16
+cost_ratio 3.0 5 5 3.48e-13 8.96e-16
+cost_ratio 8.0 5 5 2.25e-13 6.45e-16
+cost_ratio 20.0 5 4 2.96e-13 7.64e-16
+noise_scale 0.3 5 5 2.72e-13 1.33e-16
+noise_scale 1.0 5 5 1.89e-13 5.10e-16
+noise_scale 2.5 5 5 6.07e-07 8.92e-09
+pred_err 0.25 5 3 3.75e-13 6.35e-16
+pred_err 1.0 5 4 3.60e-13 1.11e-15
+pred_err 2.0 5 5 3.10e-13 1.09e-15
+29
+G.4 Calibration shift and covariate transfer
+The transfer stress test assigns records to a deployment stratum with probability sigmoid(βz), where
+z is standardized log(1 + note_tokens) on MIMIC and log(1 + age) on Adult and Bank. Control
+calibration uses the target stratum, stale calibration uses the source stratum, and recalibration uses a
+quarter-size fresh target sample. For unequal calibration and test sizes the deployment multiplier is
+rescaled as µtest = µcalncal/ntest, preserving the routing scale nµ.
+Table 16: Covariate-shift stress test on MIMIC; nominal coverage 0.90. β: shift strength; Arm:
+calibration regime; Method: estimator; Trials: pooled trial count; Width (Width SE): mean CI width
+(its Monte Carlo SE); Coverage (Cov. SE): empirical coverage (its Monte Carlo SE); Labels: mean
+queried labels.
+beta Arm Method Trials Width Width SE Coverage Cov. SE Labels
+0.5 control AM-PPI 100 0.1250 0.0025 0.890 0.031 87.6
+0.5 control Cascade (ours) 100 0.1452 0.0024 0.910 0.029 109.2
+0.5 recal AM-PPI 100 0.1453 0.0044 0.890 0.031 85.0
+0.5 recal Cascade (ours) 100 0.1743 0.0046 0.870 0.034 66.0
+0.5 stale AM-PPI 100 0.1295 0.0025 0.920 0.027 86.9
+0.5 stale Cascade (ours) 100 0.1598 0.0036 0.920 0.027 90.5
+1.0 control AM-PPI 100 0.1264 0.0027 0.910 0.029 92.8
+1.0 control Cascade (ours) 100 0.1512 0.0024 0.900 0.030 113.0
+1.0 recal AM-PPI 100 0.1372 0.0042 0.870 0.034 75.5
+1.0 recal Cascade (ours) 100 0.1684 0.0026 0.880 0.032 77.8
+1.0 stale AM-PPI 100 0.1315 0.0029 0.910 0.029 89.7
+1.0 stale Cascade (ours) 100 0.1576 0.0032 0.890 0.031 105.4
+2.0 control AM-PPI 100 0.1339 0.0034 0.890 0.031 82.7
+2.0 control Cascade (ours) 100 0.1539 0.0027 0.910 0.029 101.0
+2.0 recal AM-PPI 100 0.1404 0.0035 0.920 0.027 92.7
+2.0 recal Cascade (ours) 100 0.1584 0.0031 0.880 0.032 93.7
+2.0 stale AM-PPI 100 0.1469 0.0049 0.880 0.032 90.2
+2.0 stale Cascade (ours) 100 0.1680 0.0036 0.920 0.027 105.5
+Table 17: Covariate-shift stress test on Adult income; nominal coverage 0.90. β: shift strength; Arm:
+calibration regime; Method: estimator; Trials: pooled trial count; Width (Width SE): mean CI width
+(its Monte Carlo SE); Coverage (Cov. SE): empirical coverage (its Monte Carlo SE); Labels: mean
+queried labels.
+beta Arm Method Trials Width Width SE Coverage Cov. SE Labels
+0.5 control AM-PPI 100 0.1446 0.004 0.890 0.031 71.5
+0.5 control Cascade (ours) 100 0.1489 0.0043 0.910 0.029 73.3
+0.5 recal AM-PPI 100 0.1384 0.0044 0.890 0.031 69.6
+0.5 recal Cascade (ours) 100 0.1406 0.004 0.930 0.026 70.7
+0.5 stale AM-PPI 100 0.1434 0.0043 0.860 0.035 70.2
+0.5 stale Cascade (ours) 100 0.1455 0.0044 0.900 0.030 72.1
+1.0 control AM-PPI 100 0.1421 0.0046 0.920 0.027 69.9
+1.0 control Cascade (ours) 100 0.1453 0.0046 0.900 0.030 70.9
+1.0 recal AM-PPI 100 0.1442 0.0043 0.930 0.026 70.0
+1.0 recal Cascade (ours) 100 0.1497 0.0044 0.870 0.034 72.1
+1.0 stale AM-PPI 100 0.1415 0.0042 0.920 0.027 69.9
+1.0 stale Cascade (ours) 100 0.1433 0.0039 0.900 0.030 72.2
+2.0 control AM-PPI 100 0.1700 0.0052 0.870 0.034 72.4
+2.0 control Cascade (ours) 100 0.1696 0.0049 0.850 0.036 72.5
+2.0 recal AM-PPI 100 0.1565 0.0043 0.830 0.038 70.5
+2.0 recal Cascade (ours) 100 0.1632 0.0045 0.870 0.034 70.9
+2.0 stale AM-PPI 100 0.1691 0.0049 0.850 0.036 71.2
+2.0 stale Cascade (ours) 100 0.1764 0.0056 0.870 0.034 73.1
+30
+Table 18: Covariate-shift stress test on Bank Marketing; nominal coverage 0.90. β: shift strength;
+Arm: calibration regime; Method: estimator; Trials: pooled trial count; Width (Width SE): mean CI
+width (its Monte Carlo SE); Coverage (Cov. SE): empirical coverage (its Monte Carlo SE); Labels:
+mean queried labels.
+beta Arm Method Trials Width Width SE Coverage Cov. SE Labels
+0.5 control AM-PPI 100 0.0959 0.0029 0.820 0.038 94.1
+0.5 control Cascade (ours) 100 0.0947 0.0028 0.890 0.031 97.7
+0.5 recal AM-PPI 100 0.0989 0.0029 0.850 0.036 95.2
+0.5 recal Cascade (ours) 100 0.0976 0.0028 0.890 0.031 99.3
+0.5 stale AM-PPI 100 0.0963 0.0025 0.860 0.035 91.9
+0.5 stale Cascade (ours) 100 0.0945 0.0025 0.900 0.030 97.2
+1.0 control AM-PPI 100 0.0946 0.0026 0.890 0.031 92.3
+1.0 control Cascade (ours) 100 0.0932 0.0026 0.840 0.037 97.5
+1.0 recal AM-PPI 100 0.1094 0.0034 0.930 0.026 95.0
+1.0 recal Cascade (ours) 100 0.1044 0.0034 0.830 0.038 96.8
+1.0 stale AM-PPI 100 0.0986 0.0027 0.860 0.035 90.4
+1.0 stale Cascade (ours) 100 0.0940 0.0028 0.880 0.032 97.8
+2.0 control AM-PPI 100 0.0826 0.0025 0.880 0.032 91.3
+2.0 control Cascade (ours) 100 0.0762 0.0019 0.850 0.036 97.8
+2.0 recal AM-PPI 100 0.0866 0.0034 0.890 0.031 97.6
+2.0 recal Cascade (ours) 100 0.0833 0.005 0.820 0.038 99.2
+2.0 stale AM-PPI 100 0.0848 0.0021 0.890 0.031 92.5
+2.0 stale Cascade (ours) 100 0.0803 0.0019 0.890 0.031 97.8
+Table 19: Shift diagnostics and calibration label counts. Setting: dataset and β; Shift AUC: cross-
+validated AUC for source versus target classification; Residual correlation: target Spearman corre-
+lation of predicted and observed absolute cheap-predictor residuals, using a source-fitted residual
+model; Control/Fresh labels: full/quarter-size target calibration counts; Source/Target mean: respec-
+tive outcome means.
+Setting Shift AUC Residual correlation Control labels Fresh labels Source mean Target mean
+adult_income_beta0.5 0.609 0.831 500 125 0.210 0.265
+adult_income_beta1.0 0.715 0.822 500 125 0.186 0.289
+adult_income_beta2.0 0.862 0.715 500 125 0.154 0.319
+bank_marketing_beta0.5 0.637 0.595 500 125 0.111 0.105
+bank_marketing_beta1.0 0.690 0.411 500 125 0.114 0.102
+bank_marketing_beta2.0 0.846 0.524 500 125 0.116 0.099
+mimic_beta0.5 0.594 0.124 500 125 0.492 0.509
+mimic_beta1.0 0.710 0.100 500 125 0.494 0.507
+mimic_beta2.0 0.844 0.030 500 125 0.495 0.505
+31
+Table 20: Reconstructed synthetic calibration-shift experiment (budget 600, nominal coverage 0.90).
+Predictors and the inference population stay fixed. The outcome-driving calibration coordinate is
+shifted, outcomes are redrawn from the original conditional law, and calibration quantities are refit.
+Shift: additive calibration-coordinate offset; Outcome gap: calibration minus test outcome mean;
+Method: estimator; Width (Width SE): mean CI width (its Monte Carlo SE); Coverage (Cov. SE):
+empirical coverage (its Monte Carlo SE); Labels: mean queried labels.
+Shift Outcome gap Method Width Width SE Coverage Cov. SE Labels
+0.0 -0.091 AM-PPI 0.1702 0.0016 0.885 0.023 405.5
+0.0 -0.091 AM-PPI (intercept) 0.1732 0.0014 0.910 0.020 415.7
+0.25 +0.256 AM-PPI 0.1713 0.0018 0.895 0.022 383.6
+0.25 +0.256 AM-PPI (intercept) 0.1711 0.0015 0.880 0.023 393.7
+0.5 +0.609 AM-PPI 0.1719 0.0016 0.905 0.021 364.9
+0.5 +0.609 AM-PPI (intercept) 0.1723 0.0015 0.915 0.020 358.5
+0.75 +0.957 AM-PPI 0.1754 0.0016 0.875 0.023 387.5
+0.75 +0.957 AM-PPI (intercept) 0.1759 0.0019 0.900 0.021 364.2
+1.0 +1.298 AM-PPI 0.1716 0.0017 0.895 0.022 396.6
+1.0 +1.298 AM-PPI (intercept) 0.1739 0.0019 0.905 0.021 372.7
+1.5 +1.986 AM-PPI 0.1758 0.00076 0.895 0.022 386.8
+1.5 +1.986 AM-PPI (intercept) 0.1729 0.0014 0.885 0.023 375.7
+2.0 +2.687 AM-PPI 0.2233 0.0024 0.905 0.021 319.8
+2.0 +2.687 AM-PPI (intercept) 0.2067 0.0011 0.925 0.019 367.2
+32
+H Synthetic mechanism analysis
+This appendix decomposes the AM-PPI advantage observed in Section 5 into its underlying mech-
+anisms: cost gap, accuracy gap, candidate subset family, and routing fidelity. We use a hindsight
+synthetic illustration in which both predictors and the uncertainty model use realized outcomes. This
+construction exposes a possible routing advantage but does not establish that a deployable router can
+infer difficulty from covariates alone.
+Setup. We draw n = 10,000 instances X ∈ R5 from a standard normal and target Y from the
+same heteroscedastic generator used for the main synthetic regression experiment (Section 5). Each
+predictor is constructed as fj (x) = Y + σj ηj with ηj ∼ N (0, 1) drawn i.i.d. across instances
+and across predictors (we reserve η for predictor noise to distinguish it from the data-generating
+noise ε in Section 5). This lets us tune the cheap-versus-expensive accuracy gap directly via σ1, σ2
+without confounding from predictor fitting. The deployment-time uncertainty model returns the exact
+realized residual |Yi − λ⊤ I fI (Xi)| per instance. Using these hindsight quantities, we run the AM-PPI
+calibration and deployment calculations (Algorithms 1–2) on a 20% test split, sweeping the total
+budget B ∈ [20, 150] and averaging 10 Bernoulli draws per budget. The cheap-predictor cost is fixed
+at c1 = 0.01. Figure 3 reports CI width versus B for AM-PPI and its two single-predictor restrictions
+(AM-PPI-1) under six configurations.
+Panels (a) and (b): subset structure with identical predictors. When σ1 = σ2 = 2.5 and c1 = c2
+the two predictors are statistically identical. Panel (a) includes the compound subset {f1, f2} in
+I; AM-PPI can exploit realized residual differences between the statistically identical predictors.
+Panel (b) restricts I to singletons; AM-PPI still gains as before this time without the contribution of
+the compound predictor set. A deployable analogue would require uncertainty estimates informative
+about these differences.
+Panel (c): accuracy gap alone. Next we increase the accuracy of the 2nd predictor by setting
+σ2 = 0.3 σ1 at equal cost. This makes the expensive predictor uniformly preferable so that AM-PPI-
+1(expensive) is below AM-PPI-1(cheap) at every budget and AM-PPI tracks AM-PPI-1(expensive)
+closely.
+Panel (d): cost gap alone. Next we increase the cost of the 2nd predictor by setting c2 = 4c1
+but keep it at equal accuracy. This makes the expensive predictor unaffordable at small budgets
+(B ∼ 50); a numerical ˆπ ≥ 0.01 floor in the implementation produces a flat AM-PPI-1(expensive)
+plateau in this region rather than a divergence. This is a numerical artifact in that regime. AM-PPI
+tracks AM-PPI-1(cheap) and the curves converge at large budgets.
+Panel (e): cost gap and accuracy gap together. With differing costs c2 = 4c1 and predictor
+accuracy σ2 = 0.3 σ1 the two effects combine and produce the crossing behavior observed in the
+synthetic and MIMIC examples. AM-PPI-1(expensive) is infeasible at small B, so AM-PPI-1(cheap)
+wins region R1. At large B the cost gap is small relative to the budget and AM-PPI-1(expensive)’s
+lower variance dominates region R3. In the middle region R2 AM-PPI outperforms both by routing
+instances with small cheap-residual to the cheap predictor, freeing budget for labels on harder
+instances routed to the expensive predictor. This illustrates how a cost–accuracy tradeoff can produce
+a crossover between singleton strategies.
+Panel (f): random routing. Panel (f) replaces the hindsight routing arg min with a uniform random
+subset choice for every instance.
+Interpretation. Cost and accuracy gaps can create a crossover between single-predictor strategies,
+while informative routing can exploit different strengths across instances. These hindsight curves
+illustrate that mechanism.
+33
+Figure 3: Synthetic mechanism analysis. Each panel sweeps total budget B for one configuration
+of the cheap and expensive cost ratio, accuracy ratio, candidate subset family I, and routing-error
+rate; predictors and uncertainty use realized outcomes, making this a hindsight illustration. Panels (a)
+through (e) build incrementally to a cost-plus-accuracy regime with a crossover between singleton
+strategies; panel (f) replaces outcome-informed routing with random routing. Shaded bands show ±1
+SEM across 10 Bernoulli draws per budget.
+34
+I Prompts used in MIMIC-III experiment
+We reproduce below the two prompts used in the MIMIC-III EHR–discharge consistency experiment
+(Section 5): the few-shot prompt used to generate synthetic “Labs on Admission” sections with GPT-
+OSS-120B and the few-shot prompt used by the Nemotron-3 consistency checkers. Placeholders in
+braces (e.g., {EHR}, {ehr_data}, {clinical_note}) are substituted at inference time. In-prompt
+few-shot examples are omitted below to avoid reproducing MIMIC-III patient data, per the PhysioNet
+Credentialed Health Data use agreement.
+I.1 Synthetic “Labs on Admission” generation prompt
+You are an expert clinical physician who specializes in writing discharge
+summaries at the end of a patient’s ICU hospital stay.
+These discharge summaries are expansive, semi-structured clinical documents
+generated at ICU discharge that detail patient histories, treatments, and
+follow-up recommendations.
+Your task is to generate the Labs on Admission section of a discharge summary
+provided Admission Labs EHR.
+CRITICAL CONSTRAINTS
+- You must use only the provided structured EHR data, do NOT invent or infer
+information not explicitly supported by the EHR.
+- Prefer concise clinical phrasing and typical discharge-summary formatting.
+- You should output the lab, lab value, fluid associated with the lab, and
+whether the lab was abnormal or not.
+- If a lab is flagged as abnormal, please add a * after the lab.
+--------------------------------------------------
+OUTPUT REQUIREMENTS
+--------------------------------------------------
+- Output ONLY the discharge summary section text.
+- Match section headers exactly (including colons).
+- Follow the formatting style of the example output below.
+========================
+EXAMPLE
+========================
+[Few-shot example redacted to comply with the MIMIC-III / PhysioNet
+Credentialed Health Data use agreement.]
+Now generate for these EHR inputs:
+INPUT:
+{EHR}
+OUTPUT:
+35
+I.2 Consistency checker prompt (few-shot, labs)
+You are an expert Medical Records auditor. Your goal is to verify if the
+clinical note is fully supported by the structured Electronic Health Record
+(EHR) data.
+### Evaluation Framework:
+1. **Contradictions (Inconsistent):** Does the EHR say "Diabetes" while the
+note says "No history of Diabetes"?
+2. **Numerical Mismatch (Inconsistent):** Do lab values, dosages, or dates in
+the EHR contradict the note?
+3. **Omissions (Inconsistent):** If information is in the note but missing
+from the EHR, mark as INCONSISTENT.
+4. **Extra EHR Data (Consistent):** The EHR is a comprehensive record that
+can contain information not mentioned in the brief discharge note. Do NOT
+penalize this. As long as everything in the note exists in the EHR, mark
+as 1.
+5. **Mutual Absence (Consistent):** If a section in the clinical note is
+empty, blank, or says "None," and the corresponding section in the
+structured EHR is also empty (e.g., [] or no codes listed), this is
+CONSISTENT. Do not mark as an omission if there was nothing to report in
+either source.
+Analyze whether all key information documented in the clinical note is
+present and fully supported by the structured EHR data.
+### Expected Output:
+Return ONLY a valid JSON object without markdown formatting, backticks, or
+conversational text. It must contain:
+- ‘reasoning‘: A brief explanation of your determination, specifically cite
+the conflicting values if ‘is_consistent‘ is 0.
+- ‘is_consistent‘: 1 (Matches/No contradictions) or 0 (Clear contradiction).
+- ‘certainty‘: Your certainty in the is_consistent determination
+(1 = completely uncertain, 2 = somewhat uncertain, 3 = completely certain)
+[Few-shot examples redacted to comply with the MIMIC-III / PhysioNet
+Credentialed Health Data use agreement.]
+Now given the examples above, please provide output for the following input:
+### Input Data:
+---
+#### [STRUCTURED EHR DATA]
+{ehr_data}
+#### [CLINICAL NOTE]
+{clinical_note}
+#### [OUTPUT]
+36

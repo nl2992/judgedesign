@@ -1,0 +1,31 @@
+# Full reads (2026-12-02): Ao et al., Zhu et al., Vardasbi et al.
+Produced by fresh reader subagents from the extracted text; locations are sections/tables/line refs of the extracted .txt files. **I have not re-verified quotes or numbers myself.** Proofs and appendices were largely not read. Reader-reported.
+
+## Ao, Chen, Gao, Li, Simchi-Levi, "Designing Service Systems from Textual Evidence" (arXiv 2601.21471v2)
+Read: Sec. 1-8, skim of E-Companion; proofs not read.
+- **Problem (Sec. 1, 3):** fixed-confidence best-arm identification. Arm = configuration (e.g. prompt, reasoning depth, model). Proxy F in [0,1] from an LLM judge, always observed and possibly biased: E[F|x] = E[Y|x] + b_k(x). Audit returns a human-verified Y. Estimand: theta_k = E_X[Y(k,X)], goal argmax. Cost = c_F * proxy calls + c_Y * audits. **No fixed budget; minimises cost to certify at confidence delta.**
+- **Algorithms (Sec. 5.4, 6):** Alg. 1 (Joint) over a finite model family, LP-based allocation of bundles and audit probability rho(B,g) depending on the observed proxy state; Alg. 2 (PP-LUCB) with prediction-powered anytime-valid confidence sequences, audit propensity floor p, optional clipped Neyman. Audit decision is per case, made after seeing the proxy, independent of unobserved Y.
+- **Bias estimation (Sec. 4, eqs 3-9):** prediction-powered IPW residual, theta_hat = mean(F) + mean[(A/pi)(Y-F)]; AIPW variant with fitted baseline.
+- **Theory:** Thm 1: proxy-only algorithms can have error >= 1/2; naive audited mean inconsistent under selective auditing. Thm 3-5: lower bound and asymptotic attainment. Thm 4: sharing a case-level reference and deciding to audit after seeing the proxy each strictly reduce cost.
+- **Experiments:** synthetic (Table 1: Joint 4585 vs Singleton 5145 vs fixed audit 5312, independent outcomes; 2287 vs 5176 correlated); BANKING77 (385 queries, 4 configs; cost 237.47 uniform / 43.11 disagreement / 39.40 adaptive, post-hoc label acquisition); MT-Bench (EC.8.2: 6 models, 3,355 human records, question-level split 1,316/2,039; lookahead saves 3.06%; **Proxy Neyman 1538.66 worse than lookahead and than active labels-only 1217.11**).
+- **Limits (inline):** asymptotic optimality; finite model family must contain truth; positive audit-probability floor; delayed audits not used; order reversal only as an MT-Bench symmetry.
+- **C5 coverage:** covers per-case audit-or-not, IPW bias estimation, anytime-valid inference. Does NOT cover repeat/order/rubric/judge interventions as structured actions, a per-pair accuracy objective, a fixed human-label budget, anchor-set estimation, or judge-family structure.
+- **Implication for C6:** the paper's Neyman/CS widths use the residual variance of Y-F, so a variance-based allocator CAN be bias-aware if it uses labels. The defensible claim is about label-free variance allocators (Messing-style, Saha-style, second-order), not variance allocators in general.
+
+## Zhu, Xie, Rao, "Stopping and Routing LLM Judge Panels" (arXiv 2608.19802)
+Read: whole paper incl. appendix tables.
+- **Formulation (Sec. 2):** item X, audit label Y in [0,1], pool J of judge signals Z_j (7 LLMs + cheap verifiers; LLM call cost 1.0, verifier 0.1). Policy pi(x) subset of J by cost-adjusted greedy: add j if gain - lambda*c_j > tau.
+- **Roles (Table 1):** copy / complement / specialist from validation gain over canonicalised joint output patterns on a fit split; thresholds tau_P = tau_f = 0.005. Slice-conditional, **static per slice, not per-item sequential.**
+- **Protocol:** construction-fit / validation / final test about 25/25/50%; 10 random splits with 95% CIs (Table 13); split unit = row/item, **no grouping by prompt** (leakage risk noted for our design). Audit labels human or gold; sizes e.g. LLMBar 838, JBB 300, MBPP 300, SummEval 1600 (Table 12).
+- **Results:** Table 3, LLMBar risk 0.1884 / acc 0.7334 / cost 3.46 vs single 0.2180/0.6822 and flat 0.2118/0.6692; JBB 0.1094 at 2.29 calls vs full stack 0.1069 at 7. Table 4: full stacking lower risk on RewardBench (0.0201 vs 0.0291) and MATH-500 (0.0536 vs 0.0678).
+- **Not covered:** order reversal, repeats, rubric changes (prompt variants only in Table 19), human-label acquisition as an action, explicit bias model, position-bias modelling. No limitations section; CIs reflect split variation only.
+- **Shared-error evidence:** exact-copy stress test (Table 9): four copies of one judge leave the role method unchanged and worsen a Dawid-Skene jury (LLMBar 0.2058 -> 0.2860). Exact duplicates are a weak test of real correlated error. Cites Kohli 2026 "Nine judges, two effective votes" (arXiv 2605.29800; not fetched).
+- **Baselines relevant to us:** full-call stacking and frugal cascades are the strong comparators; stacking beats the routed policy in some datasets.
+
+## Vardasbi, Penha, Hauff, Bouchard, "Adaptive Repetition for Mitigating Position Bias in LLM-Based Ranking" (arXiv 2507.17788)
+Read: full text.
+- **Task:** pairwise winner pick; TREC-DL 2019/2020 (86 queries, 1,449 pairs, min relevance gap 2) and four DPO sets (839/923/1003/654 pairs); three anonymous LLMs, temperature 0.1.
+- **Method (Sec. 2):** balanced orderings; start n=1 and query both orders; increment n only if the majority over the 2n calls is a tie; cap 12 pairs = 24 calls. Rests on Observation 1 (at least one ordering is repetition-consistent; violation 0.7-6.3%, Table 1). Confidence variant fits a linear model on a 10% sample; **leakage/exclusion of that sample is not stated.**
+- **Results (Table 3):** calls per instance alignment 3.60/3.33/9.43, re-rank 3.58/3.11/4.83 (early stopping); 2.69/2.59/4.71 and 2.65/2.43/2.93 (confidence). Reader's own check: mean 4.65 calls (80.6% fewer than 24) and 3.0 (87.5% fewer). **Accuracy is shown only as a figure normalised to the model's own 24-call consensus (axis 0.85-1.0); no raw accuracy, no CIs.**
+- **Limits:** the stopping signal is internal agreement, so a stable-but-wrong pair stops early; no judge/rubric/human interventions; no systematic-error analysis. Footnote: accuracy plateaus beyond 24 repetitions.
+- **C5 coverage:** per-item sequential stopping over repeat + reversal only. The order/repeat part of C5 is established; the external-reference part is not touched.

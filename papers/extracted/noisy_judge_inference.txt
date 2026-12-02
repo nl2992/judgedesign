@@ -1,0 +1,1587 @@
+Efficient Inference for Noisy LLM-as-a-Judge Evaluation
+Yiqun T. Chen∗ Sizhu Lu† Sijia Li‡ Moran Guo§ Shengyi Li¶
+January 12, 2026
+Abstract
+Large language models (LLMs) are increasingly used as automatic evaluators of generative
+AI outputs, a paradigm often referred to as “LLM-as-a-judge.” In practice, LLM judges are
+imperfect predictions for the underlying truth and can exhibit systematic, non-random errors.
+Two main approaches have recently been proposed to address this issue: (i) direct measurement-
+error correction based on misclassification models such as Rogan–Gladen-style estimators, and
+(ii) surrogate-outcome approaches such as prediction-powered inference (PPI), which correct bias
+by calibrating prediction residuals on a small set of gold-standard human labels. In this paper,
+we systematically study the performance of these two approaches for estimating mean parameters
+(e.g., average benchmark scores or pairwise win rates). Leveraging tools from semiparametric
+efficiency theory, we unify the two classes of estimators by deriving explicit forms of efficient
+influence function (EIF)-based efficient estimators and characterize conditions under which PPI-
+style estimators attain strictly smaller asymptotic variance than measurement-error corrections.
+We verify our theoretical results in simulations and demonstrate the methods on a real-data
+example. We provide an implementation of the benchmarked methods and comparison utilities
+at https://github.com/yiqunchen/debias-llm-as-a-judge.
+1 Introduction
+Automated model evaluation is an essential yet challenging task in machine learning (ML), espe-
+cially in the era of generative artificial intelligence (AI), where scalability produces large volumes
+of outputs to be labeled and introduces diverse output formats ranging from numerical predictions
+and categorical labels to open-ended paragraphs such as reasoning traces and mathematical proofs,
+all of which are not adequately captured by traditional metrics such as mean squared error or mis-
+classification rates. Moreover, an increasing number of studies now leverage large language models
+(LLMs) to generate both substantial quantities of new questions and their corresponding answers,
+for which running every question-answer pair through human verification is infeasible.
+Motivated by recent advances in LLMs, a growing body of work proposes using LLMs as au-
+tomatic “judges” to evaluate the outputs of other models—for example, by determining whether a
+model’s answer is correct, assigning a quality score, or selecting the preferred response between two
+∗Departments of Biostatistics and Computer Science, Johns Hopkins University, Baltimore, MD 21205, USA;
+correspondence email: yiqun.t.chen@gmail.com
+†Department of Statistics, University of California, Berkeley, CA 94720, USA
+‡Department of Biostatistics, University of California, Los Angeles, CA 90095, USA
+§Department of Biostatistics, Johns Hopkins University, Baltimore, MD 21205, USA
+¶Department of Biostatistics, Johns Hopkins University, Baltimore, MD 21205, USA
+1
+arXiv:2601.05420v1  [cs.LG]  8 Jan 2026
+candidates, a practice known as “LLM-as-a-judge”. This approach promises scalable and low-cost
+evaluation, but it also introduces a new source of error: the LLM judge is an imperfect proxy for
+human judgment. At a high level, LLM-as-a-judge workflows typically rely on:
+• a large evaluation set on which only LLM judgments are available, and
+• a smaller calibration set on which both human labels and LLM judgments are observed.
+This setup presents a challenge: relying solely on the calibration set leads to high-variance evalua-
+tion, whereas relying on the evaluation set labels leads to biased evaluation, as LLMs are known to
+produce homogenized judgments and to avoid extreme categories. Recent work has therefore asked
+the key question: How can we optimally combine these two datasets to construct valid, efficient
+estimates with calibrated uncertainties (e.g., confidence intervals) for evaluation metrics?
+Statistically, LLM-as-a-judge evaluation can be framed as a classical measurement-error prob-
+lem. Consider the binary-outcome setting where the human label Y represents the latent truth and
+the LLM judgment ˆY is a noisy surrogate. We observe paired data (Yi, ˆYi) for a small calibration
+subset, while for most of the evaluation set only ˆYi is available. A long-standing approach in this
+literature is to model the misclassification mechanism Pr( ˆY | Y ) and estimate the true accuracy
+using direct measurement-error correction, such as Rogan–Gladen estimators or confusion-matrix
+inversion [Rogan and Gladen, 1978, Fuller, 2009]. Another school of thought, including prediction-
+powered inference (PPI) [Angelopoulos et al., 2023a] and related work [Wang et al., 2020, Miao
+et al., 2025, Salerno et al., 2025, Ji et al., 2025, Egami et al., 2023, Rister Portinari Maranca et al.,
+2025], treats the LLM judgment as a generic surrogate outcome for Y and uses the calibration set
+to correct the average bias of ˆY . This approach yields valid statistical inference without explicitly
+estimating the parameters of the misclassification model.
+Despite progress in both methodological traditions, there has been little direct comparison of
+their statistical validity and efficiency. This gap likely reflects the distinct cultures and communities
+in which these approaches are typically applied: measurement-error models have recently been used
+primarily in medical settings, such as estimating COVID-19 and cause-of-death prevalence under
+imperfect measurements [Rosin et al., 2023, Gonz´alez et al., 2017, Fiksel et al., 2022], whereas
+PPI-style estimators are more commonly motivated by modern ML/AI applications. A recent
+exception is Lee et al. [2025], which provides a recipe for applying measurement-error corrections
+to LLM-as-a-judge settings (see details in Section 2.2).
+While we primarily focus on guarantees of inferential validity for mean parameters in this work,
+there is a growing body of excellent complementary research aimed at improving LLM-as-a-judge
+scores ( ˆY ) so that ˆY ≈ Y across a diverse set of tasks and LLM models [Tian et al., 2025, Liu et al.,
+2024, Shi et al., 2024, Sahoo et al., 2025, Schroeder and Wood-Doughty, 2024, Li et al., 2025]. We
+view this line of work as complementary to ours: our goal is to provide guarantees regardless of the
+quality of ˆY , while improved calibration of ˆY can further reduce variance across the estimators we
+consider (see Section 2 for details).
+In this paper, we study the performance of these two approaches for estimating mean parameters
+and unify them through the lens of semiparametric efficiency theory (see Figure 1 for an overview):
+From elementary efficient influence function (EIF) theory for mean estimation with a surrogate
+label ˆY , the optimal estimator depends on the regression function E[Y | ˆY ]. This perspective
+reveals that popular calibration-based estimators can be understood as approximations to E[Y | ˆY ]
+using different functional forms: PPI implicitly uses the identity map Y ≈ ˆY ; PPI++ uses a one-
+parameter linear map Y ≈ λ ˆY with a tuning parameter λ; and RePPI replaces these parametric
+2
+A
+Response 
+pairs
+1
+LLM Judge (e.g., GPT-4)
+"Is this response helpful? Yes/No"
+Ŷ = [1, 0, 1, 1, 0, ...]
+• Speciﬁcity q₀ = P(Ŷ=0|Y=0) < 1
+Response 
+pairs
+2
+Response 
+pairs
+3
+"Which response do you prefer? A/B"
+B
+(Yᵢ, Ŷᵢ)
+both observed
+Test (n > m)
+Only Ŷᵢ observed
+C
+Performance Comparison
+V(EIF) ≈ V(PPI++) ≤ V(PPI) ≤ V(RG)
+0.00
+0.25
+0.50
+0.75
+1.00
+EIF
+Joint MLE
+Naive PPI PPI++
+Rogan−Gladen
+Method
+Estimated Win Rate (Model A)
+Key insight:
+estimate μ(Ŷ) = E[Y | Ŷ] from calibration
+μ(Ŷ)
++
+1
+m
+∑
+cal
+[
+Y
+−
+μ(Ŷ)
+]
+PPI: μ(Ŷ) ≈ Ŷ (identity map)
+PPI++: μ(Ŷ) ≈ λŶ (linear)
+EIF: learns flexible μ(·) directly
+RG: uses plug-in (q₀, q₁) — less efficient
+Figure 1: Calibrating LLM-as-a-judge evaluations. (A) LLM-generated labels ˆY are noisy,
+with sensitivity q1 < 1 and specificity q0 < 1. (B) A human-labeled calibration set enables bias
+correction using PPI, Rogan–Gladen (RG), or EIF-based estimators. (C) Comparison of naive,
+RG, PPI, and EIF-based estimators for evaluating LLM-as-a-judge performance.
+forms with a flexible machine learning model to estimate E[Y | ˆY ] directly [Ji et al., 2025]. In
+particular, in the binary-outcome setting, PPI++ with the optimal λ coincides with the EIF-based
+estimator, whereas for more general outcomes this coincidence need not hold. These sets of insights
+we derived are closely related to the rich literature on efficient inference for missing data, especially
+the missing completely at random setup [Chen et al., 2008, Robins and Rotnitzky, 1995]. Recently,
+Xu et al. [2025] proposed a general “safe PPI” framework, which improves upon PPI/PPI++ when
+the parameter of interest has dimension p > 1, and reached a similar conclusion that the asymptotic
+variance of PPI++ can be strictly improved, unless E[Y | ˆY ] takes a restrictive linear form. Our
+work can be seen as a parallel exploration and implementation for the scalar outcome case, which
+covers the most common applications, such as LLM-as-a-judge.
+Empirically, we find that across a wide range of parameter settings, our proposed EIF-based
+estimator outperforms vanilla PPI, and that both methods outperform the Rogan–Gladen estimator
+in terms of finite-sample bias and the efficiency of their confidence intervals. We further explain
+these empirical findings theoretically by proving that: (1) the EIF estimator is asymptotically
+equivalent to PPI++ for binary outcomes with the optimal tuning parameter; and (2) the asymptotic
+variance of the PPI estimator is strictly smaller than that of the Rogan–Gladen estimator.
+Our work helps connect the growing literature on the estimation efficiency theory in classic
+statistics with the rapidly expanding practice of LLM-as-a-judge and calibration in applied AI
+work. As LLMs increasingly become integral to data analysis workflows, our work offers practical
+and much-needed guidance for the reliable uncertainty quantification of LLM-as-a-judge systems.
+3
+2 Review of Calibration Methods in the Binary Setting
+2.1 Problem setup
+We stylize the LLM-as-a-judge evaluation as follows: for i = 1, . . . , N , we observe i.i.d. pairs
+Yi ∼ Bern(θ) denoting the human label, ˆYi ∈ {0, 1} denoting the LLM-as-a-judge label.
+(1)
+The target parameter is the mean human outcome
+θ = E[Y ] = Pr(Y = 1). (2)
+As a concrete example, if the goal is to compare two responses R1 and R2 produced by different
+LLMs, let Yi = 1 indicate that a human annotator prefers R1 over R2 for prompt i (0 otherwise).
+The estimand θ then represents the human win rate of R1 over R2.
+The full sample of size N is partitioned into two independent, disjoint subsets: a test set of size
+n, in which only the surrogate outcome ˆYi is observed, and a calibration set of size m = N − n, in
+which both the true outcome Yj and the surrogate ˆYj are observed. This setup corresponds exactly
+to a missing completely at random (MCAR) mechanism, where the true outcome Yi is missing
+for observations in the test set [Robins and Rotnitzky, 1995, Little and Rubin, 2002], because the
+partition into calibration versus test sets is generated by an independent Bernoulli assignment that
+does not depend on either Yi or ˆYi. For asymptotic analysis, we consider a regime in which both
+m and n diverge with n m → γ1 ∈ (0, ∞). That is, the proportion of observations in the calibration
+set converges to a fixed constant 1 1+γ1 ∈ (0, 1). Denote the empirical proportion of LLM-judged positives in the test set by
+ˆθnaive = 1 n n∑ i=1 ˆYi. (3)
+When the judge is imperfect (i.e., q0 + q1 < 2), we have that E[ˆθnaive] = θ + (q0 + q1 − 2)θ + (1 − q0),
+which leads to biased point estimates, incorrect variance estimates, and invalid inference. We
+therefore review several calibration-based/debiasing estimators: the Rogan–Gladen (RG) estima-
+tor [Rogan and Gladen, 1978, Lee et al., 2025], prediction-powered inference (PPI) [Angelopoulos
+et al., 2023a], and its power-tuned variant (PPI++) [Angelopoulos et al., 2023b].
+2.2 Rogan–Gladen estimator
+The Rogan–Gladen estimator accounts for the sensitivity and specificity of the LLM judge,
+q1 = Pr( ˆY = 1 | Y = 1), q0 = Pr( ˆY = 0 | Y = 0). (4)
+Let p = Pr( ˆY = 1) denote the marginal probability that the LLM calls an instance positive. The
+classical misclassification relationship is
+p = q1θ + (1 − q0)(1 − θ) = (q0 + q1 − 1)θ + (1 − q0). (5)
+Solving (5) for θ yields θ = p+q0−1 q0+q1−1 . In practice, p, q0, and q1 are unknown and estimated from the
+data: ˆp = 1 n ∑n i=1 ˆYi. On the calibration set, write m1 = ∑m j=1 1{Yj = 1} and m0 = m − m1 and
+define
+ˆq1 =
+∑m
+j=1 1{ ˆYj = 1, Yj = 1}
+m1
+, ˆq0 =
+∑m
+j=1 1{ ˆYj = 0, Yj = 0}
+m0
+.
+4
+The Rogan–Gladen estimator for θ is
+ˆθRG = ˆp + ˆq0 − 1 ˆq0 + ˆq1 − 1 . (6)
+This is the classic prevalence estimator under measurement error [Rogan and Gladen, 1978,
+Lang and Reiczigel, 2014] and the same estimator proposed in Lee et al. [2025].
+Proposition 1 (Asymptotic distribution of ˆθRG in (6)). Assume the test and calibration samples
+are independent and q0 + q1 − 1 ̸= 0 with q0 and q1 defined in (4). With N = n + m → ∞ and
+n/m → γ1, we have that √
+N
+(ˆθRG − θ ) d−→ N ( 0, VRG ) ,
+where
+VRG = 1 + γ1 γ1 1 (q0 + q1 − 1)2 [p(1 − p) + γ1 {(1 − θ) q0(1 − q0) + θ q1(1 − q1)}] . (7)
+2.3 Prediction-powered inference (PPI)
+Prediction-powered inference treats the LLM label as a surrogate for Y and corrects its bias using
+the calibration set without explicitly modeling the sensitivity and specificity. Following the setup
+in Section 2.2, we have that E[ ˆY ] = p, E[ ˆY − Y ] = ∆ = p − θ, motivating the following estimator:
+ˆθPPI = ˆp − 1 m m∑ j=1 ( ˆYj − Yj ). (8)
+Proposition 2. Under the joint model (1) with independent test and calibration samples:
+(i) PPI is unbiased for all n, m:
+E[ˆθPPI] = θ.
+(ii) The finite-sample variance is
+Var(ˆθPPI) = p(1 − p) n + (1 − θ)(1 − q0) + θ(1 − q1) − (θ − p)2 m , (9)
+where p = Pr( ˆY = 1) = (1 − θ)(1 − q0) + θq1. If N = n + m → ∞ with n/m → γ1 ∈ (0, ∞),
+√
+N (ˆθPPI−θ) d−→ N (0, VPPI), VPPI =
+( 1 + γ1
+γ1
+) {
+p(1 − p) + γ1
+[
+(1 − θ)(1 − q0) + θ(1 − q1) − (θ − p)2
+]}
+.
+2.4 Power-tuned PPI (PPI++)
+PPI++ generalizes (8) by introducing a tuning parameter λ ∈ R:
+ˆθPPI++(λ) := 1 m m∑ j=1 Yj + λ   1 n n∑ i=1 ˆYi − 1 m m∑ j=1 ˆYj   . (10)
+It’s easy to see that (10) remains unbiased for any choice of λ that is independent of the Yi’s, but
+different choices lead to different asymptotic variances (and therefore different power), as detailed
+in Proposition 3.
+5
+Proposition 3. Assume λ is fixed (non-data-dependent), under the joint model (1) with indepen-
+dent test and calibration samples. Then:
+(i) (Unbiasedness) For all n, m,
+E
+[
+ˆθPPI++(λ)
+]
+= θ.
+(ii) (Finite-sample variance)
+Var
+(
+ˆθPPI++(λ)
+)
+= θ(1 − θ) m + λ2
+( p(1 − p)
+n + p(1 − p) m ) − 2λ m θ ( q1 − p ) . (11)
+(iii) (Asymptotic distribution) If N = n + m → ∞ with n/m → γ1 ∈ (0, ∞), then
+√
+N
+(
+ˆθPPI++(λ) − θ
+) d−→ N (0, VPPI++(λ)) ,
+where
+VPPI++(λ) = 1 + γ1 γ1 [ γ1 θ(1 − θ) + λ2(1 + γ1) p(1 − p) − 2λ γ1 θ ( q1 − p )] . (12)
+(iv) (Variance-minimizing tuning) VPPI++(λ) is minimized over λ ∈ R at
+λ⋆ = γ1 θ
+(
+q1 − p
+)
+(1 + γ1) p(1 − p) .
+2.5 Maximum Likelihood Estimator
+In addition to (moment-based) debiasing estimators such as PPI/PPI++, another natural candidate
+is the joint maximum likelihood estimator under the full three-parameter misclassification model
+for (Y, ˆY ). In contrast to RG (which uses plug-in estimators for sensitivity and specificity on the
+calibration sample), the MLE explicitly fits (θ, q0, q1) by maximizing the joint likelihood implied
+by the model across both the test and calibration samples.
+Under model (1), we have that the test observations satisfy ˆYi ∼ Bern(p), while the calibration
+observations satisfy
+Pr(Y = 1, ˆY = 1) = θq1, Pr(Y = 1, ˆY = 0) = θ(1 − q1),
+Pr(Y = 0, ˆY = 1) = (1 − θ)(1 − q0), Pr(Y = 0, ˆY = 0) = (1 − θ)q0.
+Likelihood and estimating equations. Let Oi = (Ri, Yi, ˆYi) for i = 1, . . . , n + m, where
+Ri ∈ {0, 1} indicates whether Yi is observed (Ri = 1 for calibration and Ri = 0 for test). In this
+setup we assume Ri’s are simply i.i.d. draws with Pr(R = 1) = m/(n + m), and the observed-data
+likelihood factorizes into a calibration part (for R = 1) and a test-only part (for R = 0). Writing
+p = (1 − θ)(1 − q0) + θq1, the per-observation contribution is
+f (Oi; θ, q0, q1) =
+[
+Pr(Yi, ˆYi)
+]Ri [ Pr( ˆYi) ]1−Ri ,
+6
+so the full log-likelihood (up to constants) is
+ℓ(θ, q0, q1) =
+n+m∑
+i=1
+(1 − Ri)
+{
+ˆYi log p + (1 − ˆYi) log(1 − p)
+}
++
+n+m∑
+i=1
+Ri
+{
+1{Yi = 1, ˆYi = 1} log(θq1) + 1{Yi = 1, ˆYi = 0} log(θ(1 − q1))
++ 1{Yi = 0, ˆYi = 1} log((1 − θ)(1 − q0)) + 1{Yi = 0, ˆYi = 0} log((1 − θ)q0)
+}
+. (13)
+The MLE is defined as
+(ˆθMLE, ˆq0,MLE, ˆq1,MLE) = arg max θ,q0,q1∈(0,1) ℓ(θ, q0, q1),
+equivalently as a solution to the score equations
+∂
+∂θ ℓ(θ, q0, q1) = 0, ∂ ∂q0 ℓ(θ, q0, q1) = 0, ∂ ∂q1 ℓ(θ, q0, q1) = 0.
+In practice, these equations are solved numerically (e.g., by Newton–Raphson), subject to the
+constraint q0 + q1 ̸= 1 (identifiability).
+Proposition 4 (Asymptotic normality and efficiency of the MLE). Assume the three-parameter
+misclassification model for (Y, ˆY , R) is correctly specified and standard regularity conditions hold.
+Suppose N = n + m → ∞ with n/m → γ1 ∈ (0, ∞), and define
+p = (1 − θ)(1 − q0) + θq1, η = (θ, q0, q1)⊤.
+Denote the MLE based on the combined test (n) and calibration (m) samples as
+ˆηMLE := (ˆθMLE, ˆq0,MLE, ˆq1,MLE)⊤.
+Then √
+N (ˆηMLE − η) d−→ N ( 0, Iγ1 (η)−1) ,
+where the limiting Fisher information is
+Iγ1 (θ, q0, q1) = γ1 1 + γ1 Itest(θ, q0, q1) + 1 1 + γ1 Ical(θ, q0, q1),
+with
+Itest(θ, q0, q1) = 1 p(1 − p)
+
+
+(q0 + q1 − 1)2 −(q0 + q1 − 1)(1 − θ) θ(q0 + q1 − 1)
+−(q0 + q1 − 1)(1 − θ) (1 − θ)2 −θ(1 − θ)
+θ(q0 + q1 − 1) −θ(1 − θ) θ2
+
+ ,
+Ical(θ, q0, q1) = diag
+( 1
+θ(1 − θ) , 1 − θ q0(1 − q0) , θ q1(1 − q1) ) .
+Consequently, √
+N (ˆθMLE − θ) d−→ N ( 0, [ Iγ1 (η)−1] 11 ) , where
+[
+Iγ1 (η)−1] 11 = (1+γ1) θ(1−θ) p(1 − p) + γ1
+[
+(1 − θ)q0(1 − q0) + θq1(1 − q1)
+]
+p(1 − p) + γ1
+[
+(q0 + q1 − 1)2θ(1 − θ) + (1 − θ)q0(1 − q0) + θq1(1 − q1)
+] .
+7
+3 A principled efficiency lens via efficient influence functions
+We now have multiple asymptotically unbiased estimators for θ = E[Y ] (RG, PPI, PPI++, and the
+MLE). This motivates the natural question:
+What is the smallest achievable asymptotic variance under a given statistical model, and
+which estimators attain it?
+We answer this question using semiparametric efficiency theory in statistics (see Bickel et al.
+[1993], Van der Vaart [2000] and references therein for a detailed treatment). Let Z1, . . . , ZN
+denote i.i.d. observations from a distribution P and let θ = θ(P ) be the target parameter. An
+estimator ˆθ is regular and asymptotically linear if there exists a mean-zero function ϕP (Z) such
+that ˆθ − θ(P ) = 1 N ∑N i=1 ϕP (Zi) + op(N −1/2). Any such ϕP is called an influence function (IF) for ˆθ, and a direct application of the central limit theorem yields that
+√
+N
+(ˆθ − θ(P ) ) d−→ N ( 0, VarP ( ϕP (Z) )) .
+Among all IFs, the efficient influence function (EIF) for θ under P —when it exists—is the
+unique influence function with the smallest asymptotic variance. This minimal variance is referred
+to as the semiparametric efficiency bound. An estimator whose influence function coincides with
+the EIF attains this bound and is therefore said to be semiparametrically efficient.
+Specifically, let’s consider the general model for the joint distribution of (Y, ˆY , R) ∼ P , where
+Y ∈ {0, 1} is the human label; ˆY ∈ {0, 1} is the LLM-judged label; and R ∈ {0, 1} indicates
+whether an observation is in the calibration (observed Y ) or the test (missing Y ) set, with no
+additional constraints beyond the i.i.d. assumption across observations and R is independent of
+Y and ˆY . Recall that we observe n test points with ˆY only and m calibration points with both
+(Y, ˆY ). Let R ∈ {0, 1} indicate whether Y is observed (R = 1 for calibration and R = 0 for test
+with Pr(R = 1) = m m+n ), and define
+µ(ˆy) := E[Y | ˆY = ˆy], ˆy ∈ {0, 1}.
+A useful way to motivate the EIF is to observe that there are two natural sources of information
+about θ = E[Y ] in this design: (i) the large test sample provides a precise estimate of the distribution
+of ˆY ; and (ii) the calibration sample tells us how Y relates to ˆY . The function µ( ˆY ) is exactly the
+best way to “translate” ˆY into an estimate of Y : by the law of iterated expectations, θ = E[Y ] =
+E{E[Y | ˆY ]} = E[µ( ˆY )]. Thus a natural “impute-then-average” estimator is to average µ( ˆY ) over
+the (large) test set. However, since µ(·) is unknown, we need to learn it from the calibration sample.
+Proposition 5 (Efficient influence function). Given (Y, ˆY , R) ∼ P with R independent of Y and
+ˆY , the efficient influence function for θ = E[Y ] under P is
+ϕ⋆(R, Y, ˆY ; P ) = µ( ˆY ) − θ + R Pr(R = 1) { Y − µ( ˆY ) } . (14)
+Proposition 6. Define
+ˆµ(1) :=
+∑m
+j=1 1{ ˆYj = 1} Yj
+∑m
+j=1 1{ ˆYj = 1} , ˆµ(0) :=
+∑m
+j=1 1{ ˆYj = 0} Yj
+∑m
+j=1 1{ ˆYj = 0} , ˆµ( ˆY ) = ˆµ(0)1{ ˆY = 0} + ˆµ(1)1{ ˆY = 1}.
+8
+Then an asymptotically efficient estimator for estimating θ under (1) can be written as
+ˆθEIF = 1 N N∑ i=1 ˆµ( ˆYi) + 1 m m∑ j=1 ( Yj − ˆµ( ˆYj ) ) , (15)
+with the asymptotic distribution
+√
+N
+(ˆθEIF − θ ) d−→ N ( 0, VEIF ) , (16)
+where the variance in the binary case simplifies to
+VEIF = θ(1 − θ) p(1 − p) [ θ(1 − θ)(q0 + q1 − 1)2 + (γ1 + 1) ( q1(1 − q1)θ + q0(1 − q0)(1 − θ) )] . (17)
+PPI is not generally efficient. General efficiency theory implies that the EIF estimator ˆθEIF in
+(15) is asymptotically efficient under the general i.i.d. model for (Y, ˆY , R) ∼ P . Consequently, its
+asymptotic variance in (17) is the smallest among all regular, asymptotically linear estimators in
+this model. Moreover, with some algebra, one can verify that all estimators introduced in Section 2
+are regular and asymptotically linear. In particular, PPI corresponds to the special choice µ( ˆY ) = ˆY
+in (14). This yields an unbiased estimator, but it is not generally efficient unless E[Y | ˆY ] = ˆY , in
+which case ˆY is a perfect prediction for Y .
+Optimally tuned PPI++ matches the EIF in the binary case. Unlike PPI, PPI++ searches
+over a one-parameter family of unbiased estimators and chooses λ to minimize asymptotic variance.
+In general, PPI++ does not coincide with the EIF estimator, because E[Y | ˆY ] need not equal λ ˆY
+for a single scalar λ. However, when Y, ˆY ∈ {0, 1}, the regression function µ( ˆY ) = E[Y | ˆY ] is
+always affine in ˆY , so the PPI++ family is rich enough to match the EIF estimator. Indeed, letting
+γ1 = n/m, the variance-minimizing choice from Proposition 3 can be written as
+λ⋆ = γ1 Cov(Y, ˆY )
+(1 + γ1)Var( ˆY ) = γ1 θ(1 − θ) (q0 + q1 − 1) (1 + γ1) p(1 − p) , p = (1 − θ)(1 − q0) + θq1.
+On the other hand, by Bayes’ rule,
+µ(1) = Pr(Y = 1 | ˆY = 1) = θq1
+p , µ(0) = Pr(Y = 1 | ˆY = 0) = θ(1 − q1) 1 − p . (18)
+Therefore,
+µ(1) − µ(0) = θq1
+p − θ(1 − q1) 1 − p = θ q1 − p p(1 − p)
+= θ q1 −
+[
+(1 − θ)(1 − q0) + θq1
+]
+p(1 − p) = θ(1 − θ)(q0 + q1 − 1) p(1 − p) .
+Thus, λ⋆ = γ1 1+γ1 { µ(1) − µ(0) } , which is exactly the slope for the affine form of µ( ˆY ), showing that optimally tuned PPI++ is asymptotically equivalent to the EIF estimator in the binary setting.
+9
+MLE is equivalent to EIF Under the correctly specified model (Y, ˆY , R) ∼ P , classical likeli-
+hood theory implies that the MLE is asymptotically efficient for θ (Proposition 4) and therefore
+attains the smallest possible asymptotic variance [Bickel et al., 1993]. In the binary-outcome case,
+the model is saturated by the three parameters (θ, q0, q1), and thus we expect the asymptotic vari-
+ance of the EIF estimator to coincide with that of the MLE. The detailed algebra establishing the
+equivalence of the variance expressions is deferred to the appendix.
+RG is less efficient than PPI. Finally, it is instructive to compare (6) and (8), which yields
+the following result in Proposition 7.
+Proposition 7. Fix θ ∈ (0, 1) and q0, q1 ∈ (0, 1) with q0 + q1 − 1 > 0, and assume n, m → ∞ with
+n/m → γ1 ∈ (0, ∞). Then
+VPPI ≤ VRG,
+where γ1
+1 + γ1
+VPPI = p(1 − p) + γ1
+[
+(1 − θ)(1 − q0) + θ(1 − q1) − (θ − p)2
+]
+and γ1
+1 + γ1
+VRG = 1 (q0 + q1 − 1)2 [p(1 − p) + γ1 {(1 − θ) q0(1 − q0) + θ q1(1 − q1)}]
+for all such parameters, with equality if and only if q0 = q1 = 1 (i.e. Pr( ˆY = Y ) = 1).
+Asymptotic Efficiency Summary. The relationships derived above imply a clear ordering
+of performance. Under the general i.i.d. model for (Y, ˆY ), the EIF estimator ˆθEIF attains the
+semiparametric efficiency bound. In the binary case, optimally tuned PPI++ is asymptotically
+equivalent to ˆθEIF, and consequently to the MLE. Formally, for N = n + m → ∞ and n m → γ1:
+ˆθEIF =asymp ˆθMLE =asymp ˆθPPI++(λ⋆) ≺asymp ˆθPPI ≺asymp ˆθRG,
+where =asymp denotes equivalence up to op(n−1/2) and ≺asymp denotes smaller asymptotic variance.
+4 Beyond binary: Nonparametric Estimation of E[Y | ˆY ]
+In the binary case, µ( ˆY ) = E[Y | ˆY ] is necessarily affine, allowing optimally tuned PPI++ to achieve
+the efficiency bound. Moreover, the nonparametric distribution on (Y, ˆY ) is equivalent to the three-
+parameter distribution used for the MLE in the binary case; this “saturated” property allows the
+MLE to attain the efficiency bound without making any restrictive parametric assumptions.
+For richer surrogate outputs ˆY (e.g., continuous scores and ordinal ratings), the functional form
+of the EIF, and therefore of ˆθEIF in (15), remains unchanged. However, the regression function µ(·)
+may be nonlinear, and efficiency depends on how close the estimator ˆµ(·) is to the true conditional
+mean function.
+When both Y and ˆY are one-dimensional, estimating µ( ˆY ) reduces to a univariate regression
+problem, which can be addressed using models ranging from simple linear regression to flexible
+nonparametric smoothers. Given a consistent estimator ˆµ(·) and i.i.d. model (Y, ˆY , R), we can
+then construct the plug-in EIF estimator:
+ˆθEIF = 1 N N∑ i=1 ( ˆµ( ˆYi) + 1 ˆP (R = 1) Ri{Yi − ˆµ( ˆYi)} ) . (19)
+10
+If we design the labeling process R, e.g., we label a data point with probability P (R = 1) = γ1 1+γ1 , then as long as ˆµ(·) is a consistent estimator of µ(·), (19) will be asymptotically efficient.
+We finally note that, unlike the binary (or the categorical with finite categories) case, we do
+not have a direct analogy with the MLE or RG estimator in the continuous case without assuming
+additional parametric relationship of Y and ˆY .
+5 Simulation Study
+5.1 Binary Y
+We compare the performance of following estimators in simulation: the naive estimator in (3), the
+Rogan–Gladen estimator in (6), the PPI estimator in (8), the PPI++ estimator in (10), the MLE in
+(13), and the EIF estimator in (15).
+5.2 Simulation Setup
+Data-generating process. Each replicate consists of N = 2,000 i.i.d. samples. The true binary
+label is generated as Yi i.i.d.∼ Bern(θ), where θ ∈ {0.1, 0.2, . . . , 0.9} is the target prevalence.
+The LLM-as-a-judge surrogate ˆYi is generated from a misclassification model with constant
+sensitivity and specificity, Pr( ˆYi = 1 | Yi = 1) = q1 and Pr( ˆYi = 0 | Yi = 0) = q0, respectively.
+Parameter grid. We vary the following parameters across a full factorial design:
+• True prevalence: θ ∈ {0.1, 0.2, . . . , 0.9}.
+• Judge accuracy: q0, q1 ∈ {0.6, 0.7, 0.8}.
+• Labeling budget (calibration size): {1%, 5%, 10%} of N (i.e., m ∈ {20, 100, 200} human labels
+in expectation).
+The calibration set is obtained by random sampling from the full dataset; thus the class counts m0
+and m1 in the calibration set are random and depend on the underlying prevalence θ. For each
+configuration, we perform B = 1,000 Monte Carlo replicates to compute bias as well as coverage
+and average width of 90% confidence intervals.
+Confidence interval construction. We apply a logit transformation to all confidence intervals
+to improve finite-sample coverage when θ is near the boundary [Brown et al., 2001, Stone, 1996].
+Given point estimate ˆθ and variance estimate ˆV , we form
+CI1−α = expit
+(
+logit(ˆθ) ± zα/2 ·
+√
+ˆV
+ˆθ(1 − ˆθ)
+)
+,
+where the standard error on the logit scale is obtained via the delta method.
+11
+Evaluation metrics. For each estimator ˆθ, let ˆθ(b) denote its value in replicate b = 1, . . . , B, and
+let CI(b) = [L(b), U (b)] denote its corresponding 90% confidence interval. We compute:
+• Bias: Bias(ˆθ) = 1 B ∑B b=1 (ˆθ(b) − θ ) ;
+• Coverage probability: Cov(ˆθ) = 1 B ∑B b=1 1 { L(b) ≤ θ ≤ U (b) } ;
+• Mean confidence interval width: Width(ˆθ) = 1 B ∑B b=1 ( U (b) − L(b)) .
+5.3 Results under symmetric judge accuracy (q0 = q1)
+Figures 2–4 are organized with rows corresponding to accuracy levels q0 = q1 ∈ {0.6, 0.7, 0.8} and
+columns corresponding to labeling budgets.
+Bias. Figure 2 shows that all estimators except the naive one exhibit smaller average bias than the
+naive sample-mean estimator. Recall that the bias of the naive estimator is (1 − q0) + θ(q0 + q1 − 2),
+which is negative for large θ > 0.5 and positive for small θ < 0.5, consistent with our simulation
+results. Among the remaining estimators, ˆθRG exhibits comparatively larger finite-sample bias.
+Coverage. Figure 3 reports empirical coverage rates. The naive estimator exhibits severe under-
+coverage, consistent with its asymptotic invalidity (at θ = 0.5 the naive estimator is unbiased so
+the coverage is closer to nominal level). All other estimators maintain near-nominal coverage across
+settings. The RG estimator and its associated confidence intervals tend to overcover, particularly
+when the number of labeled observations is small (i.e., when the calibration set is limited).
+Confidence interval width. Figure 4 compares interval widths among valid estimators (i.e.,
+ˆθnaive excluded). As our theory predicted in Section 3, EIF and PPI++ produce nearly identical
+and consistently shortest intervals, typically 35–55% narrower than standard PPI. MLE intervals are
+slightly wider but overall comparable to EIF and PPI++. Rogan–Gladen intervals widen dramatically
+under low-accuracy judges due to the 1/(q0+q1−1)2 amplification factor in its asymptotic variance—
+at q0 = q1 = 0.6, RG intervals are roughly 10× wider than those of EIF/PPI++.
+5.4 Continuous Y
+Here, we consider the simulation setup in Ji et al. [2025] where ˆY takes discrete values (e.g., LLM
+ratings on a 1–5 scale) while the true outcome Y is continuous. This scenario is common when
+LLMs are used as judges, providing ordinal ratings, but the ultimate goal is to infer the continuous
+quality scale for the models Y .
+Data Generating Process. Let Z ∼ Unif({1, 2, 3}) denote a latent mixture component, with
+conditional distribution Y | Z ∼ N (µZ , σ2) where µ = (µ1, µ2, µ3)⊤. The surrogate prediction is
+on the component Z, and it’s easy to see that we need to carefully model E[Y | ˆY ]. Even when
+the prediction ˆY perfectly identifies the latent class, the naive estimator in (3) is biased for E[Y ]
+because ˆY and Y are on different scales. Specifically, the bias would be 2 − (µ1 + µ2 + µ3)/3, which
+grows as the µk values diverge from their category indices.
+12
+1% Labeled 5% Labeled 10% Labeled
+q = 0.6q = 0.7q = 0.8
+0.25 0.50 0.75 0.25 0.50 0.75 0.25 0.50 0.75
+−0.2
+0.0
+0.2
+−0.2
+0.0
+0.2
+−0.2
+0.0
+0.2
+θtrue
+Bias
+Method EIF Joint MLE Naive PPI PPI++ Rogan−Gladen
+Estimator Bias
+Figure 2: Estimator bias of ˆθ. All debiased estimators achieve near-zero bias; the naive estimator
+(red) exhibits large bias in many settings. When only 1% of the data is labeled, ˆθRG also exhibits
+considerable bias.
+13
+1% Labeled 5% Labeled 10% Labeled
+q = 0.6q = 0.7q = 0.8
+0.25 0.50 0.75 0.25 0.50 0.75 0.25 0.50 0.75
+0.00
+0.25
+0.50
+0.75
+1.00
+0.00
+0.25
+0.50
+0.75
+1.00
+0.00
+0.25
+0.50
+0.75
+1.00
+θtrue
+Coverage
+Method EIF Joint MLE Naive PPI PPI++ Rogan−Gladen
+Coverage
+Figure 3: Empirical coverage rates under the symmetric case q0 = q1. The naive estimator exhibits
+severe undercoverage. RG, PPI, and PPI++ generally achieve nominal coverage; however, RG tends
+to overcover when the labeled fraction m/n is small and judge quality is low (i.e., smaller q0 + q1).
+14
+Simulation Design. We fix N = 2000, µ1 = 1, µ2 = 2, σ = 1, and vary µ3 ∈ {3, 4, . . . , 9} to
+control bias magnitude. The labeled fraction varies over {5%, 10%, 20%}. We report coverage of
+90% confidence intervals and RMSE across B = 500 replications.
+Here, we compare the performance of the naive estimator in (3), the prediction-powered estima-
+tor in (8), the power-tuned PPI++ estimator in (10), EIF estimator in (19). For the EIF estimator,
+we use the following three variants to approximate E[Y | ˆY ]: (1) EIF: Learns g(z) = E[Y | ˆY = z]
+separately for each z ∈ {1, 2, 3}; (2) EIF-linear: Fits g( ˆY ) = a + b · ˆY via a linear regression (note
+this is asymptotically equivalent to PPI++); and (3) EIF-GAM/spline: Nonparametric calibration
+treating ˆY as smooth function. Since we are not imposing additional distributional assumptions
+on Y , we cannot write down a parametric likelihood function in the continuous case, and therefore
+cannot easily extend the Rogan–Gladen and the MLE estimators to this setting.
+Results. Figure 5 shows how inferential performance depends on how E[Y | ˆY ] is estimated.
+When µ = (1, 2, 3), the conditional mean is linear in ˆY , so using E[Y | ˆY ] = ˆY is correctly specified
+and all methods except the naive estimator achieve nominal coverage. Moreover, the confidence-
+interval width is indistinguishable across methods, as EIF, PPI, and PPI++ are asymptotically
+equivalent. However, as µ3 increases, the conditional mean is no longer linear. While all debiased
+estimators retain correct coverage, there is a clear efficiency gradient: PPI is the least efficient,
+followed closely by PPI++ and EIF with a linear model for E[Y | ˆY ] (these two are asymptotically
+equivalent under optimal tuning of PPI++). Finally, using a flexible model to estimate E[Y | ˆY ], such
+as a GAM [Wood, 2012] or spline, or fitting a three-category model that learns g(z) = E[Y | ˆY = z]
+separately for each z ∈ {1, 2, 3}, achieves the most efficient tier.
+6 Real Data Application
+6.1 Data and Experimental Setup
+We evaluate the estimators on real human preference data from the arena-human-preference-140k
+dataset, which is collected on Chatbot Arena [Chiang et al., 2024], an online platform where users
+compare responses from two AI models and select a winner. We focus on three high-frequency model
+pairs, all with Claude Opus 4 as model A: (1) Claude Opus 4 vs. Gemini 2.5 Flash (n = 493); (2)
+Claude Opus 4 vs. Gemini 2.5 Pro (n = 414); (3) Claude Opus 4 vs. Qwen3-235B (n = 494).
+For each battle, the ground truth Yi = 1 if the human selected model A (Claude), and Yi = 0
+otherwise. We deploy two LLM judges, GPT-4o-mini and GPT-5.2, to produce surrogate labels
+ˆYi ∈ {0, 1} based on the same prompt-response pairs shown to human raters.
+To mimic a real-world setting where we have only access to part of the preference data, we
+use a 10% random sample of the data as a labeled calibration set to estimate either E[Y | ˆY ] or
+the misclassification probabilities (q0, q1), and the remaining 90% as an unlabeled test set. All
+confidence intervals are constructed at the 90% nominal level.
+6.2 Results
+Judge quality. Table 1 reports the estimated specificity (ˆq0) and sensitivity (ˆq1) for each judge–
+dataset combination, computed from a randomly sampled 10% calibration set. The condition
+q0 + q1 > 1 indicates discriminative power beyond random guessing.
+15
+Table 1: Estimated judge quality metrics from calibration data (ˆq0: specificity; ˆq1: sensitivity).
+Values of q0 + q1 near 1 and 2 indicate near-random and near-perfect performance, respectively.
+Model Pair Judge ˆq0 ˆq1 ˆq0 + ˆq1
+Claude 4 vs. Gemini 2.5 Flash GPT-4o-mini 0.74 0.69 1.43
+Claude 4 vs. Gemini 2.5 Flash GPT-5.2 0.47 0.67 1.14
+Claude 4 vs. Gemini 2.5 Pro GPT-4o-mini 0.50 0.81 1.31
+Claude 4 vs. Gemini 2.5 Pro GPT-5.2 0.64 0.82 1.46
+Claude 4 vs. Qwen3-235B GPT-4o-mini 0.44 0.70 1.14
+Claude 4 vs. Qwen3-235B GPT-5.2 0.50 0.64 1.14
+Judge quality varies substantially across settings. GPT-4o-mini performs best when evaluating
+Claude 4 vs. Gemini 2.5 Flash, but worse on Claude 4 vs. Gemini 2.5 Pro. GPT-5.2 achieves the
+highest overall discrimination on Claude 4 vs. Gemini 2.5 Pro. Both judges perform poorly on
+Claude 4 vs. Qwen3-235B, exhibiting low specificity despite moderate sensitivity. These hetero-
+geneous error rates further underscore the need for bias correction: naive estimation inherits the
+systematic errors of the judge.
+Illustrative examples on one split. Figure 6 shows point estimates and 90% confidence inter-
+vals for a single random calibration/test split across all three model pairs. The horizontal black line
+indicates the true win rate, computed from all human labels. We observe that: (i) the naive esti-
+mator is consistently biased, overestimating the true win rate when using GPT-4o-mini as a judge
+for Claude 4 Opus; (ii) the Rogan–Gladen estimator produces extremely wide intervals that are
+largely uninformative in practice; and (iii) PPI++, EIF, and the MLE yield similar point estimates
+with moderate interval widths that cover the true value.
+Coverage and efficiency. To assess coverage properties, Figure 7 plots empirical coverage
+against mean confidence interval width for each estimator across 1,000 random calibration/test
+splits. The naive estimator is unreliable, exhibiting coverage that varies dramatically with the
+magnitude and direction of judge bias: it attains near-perfect coverage when systematic errors
+happen to align with the true prevalence (e.g., GPT-5.2 on Gemini 2.5 Pro), but collapses to 0%
+coverage when bias is substantial, as observed for GPT-4o-mini on Gemini 2.5 Pro and for both
+judges on Qwen3-235B.
+In contrast, PPI++, EIF, and MLE achieve near-nominal coverage across all judge–dataset com-
+binations, with mean interval widths of 0.27–0.30. PPI slightly overcovers with wider intervals
+(0.35–0.44), while Rogan–Gladen is highly conservative, attaining 100% coverage at the cost of
+very wide intervals (0.76–0.96). Among methods with valid coverage, PPI++, EIF, and the MLE
+offer the best coverage–width tradeoff, as predicted by our theory, achieving nominal coverage with
+intervals roughly three times narrower than Rogan–Gladen.
+16
+7 Discussion
+We presented a unified lens for understanding calibration in LLM-as-a-judge evaluations via efficient
+influence functions. We compared, theoretically and through simulations, two complementary
+strategies: direct measurement-error correction via misclassification models and surrogate-based
+methods such as PPI, which treat LLM judgments as surrogate outcomes. When the target is
+a mean outcome—as is common in LLM-as-a-judge settings—both RG and PPI variants provide
+simple, reliable solutions, with PPI++/EIF-based approaches preferred for their variance advantages.
+In particular, for binary outcomes, optimally tuned PPI++ is equivalent to the EIF-based strategy.
+Several extensions follow naturally. A key direction is instance-dependent misclassification,
+where LLM error rates vary with input features or example difficulty. Extending our framework to
+this setting parallels the semiparametric efficient inference literature: with m(X, ˆY ) = E[Y | X, ˆY ],
+our final estimator involves an influence function of the form
+ϕ⋆(O) = m(X, ˆY ) − θ + R
+Pr(R = 1 | X, ˆY ) {Y − m(X, ˆY )}, (20)
+Another direction is developing multi-judge ensemble methods that combine heterogeneous LLM
+evaluators to improve robustness. This would require a careful treatment of multiple judges with
+distinct error rates (q0, q1) in (4), as well as principled ways to aggregate their surrogate labels ˆY
+(e.g., via optimal weighting or learned combination rules).
+Finally, robustness to distribution shift, including covariate shift (e.g., systematic differences in
+response styles between the calibration and test sets) and label shift (e.g., changes in the prevalence
+of ground-truth labels Y between calibration and deployment, such as when rolling out models to
+new cultural or geographic contexts), warrants deeper methodological and empirical study, and we
+leave these theoretical and computational developments to future work.
+As LLM-as-a-judge evaluations become increasingly central to model development and scientific
+assessment, we hope our results provide a practical foundation for principled calibration, valid
+uncertainty quantification, and efficient use of limited human labels.
+17
+1% Labeled 5% Labeled 10% Labeled
+q = 0.6q = 0.7q = 0.8
+0.25 0.50 0.75 0.25 0.50 0.75 0.25 0.50 0.75
+0.25
+0.50
+0.75
+0.25
+0.50
+0.75
+0.2
+0.4
+0.6
+0.8
+θtrue
+Mean CI Width
+Method EIF Joint MLE PPI PPI++ Rogan−Gladen
+CI Width
+Figure 4: Mean confidence interval width for the symmetric case q0 = q1. EIF and PPI++ produce
+nearly identical and shortest intervals, outperforming Rogan–Gladen by a factor of 3–15× depending
+on the labeling ratio. The advantage is most pronounced when q0 + q1 − 1 is small (i.e., when
+the LLM-judge is closer to random guessing). MLE produces slightly wider intervals but achieves
+coverage closer to nominal. Naive confidence intervals are excluded since they are too narrow and
+do not achieve the desired coverage.
+18
+Labeled: 20%
+Labeled: 5%
+4 6 8
+0.00
+0.25
+0.50
+0.75
+1.00
+0.00
+0.25
+0.50
+0.75
+1.00
+μ3
+Coverage
+Method
+EIF
+EIF−gam
+EIF−linear
+EIF−spline
+Naive
+PPI
+PPI++
+Coverage
+Labeled: 20%
+Labeled: 5%
+4 6 8
+0.4
+0.6
+0.8
+1.0
+0.2
+0.3
+0.4
+0.5
+μ3
+Mean CI Width
+CI Width
+Figure 5: Coverage (left) and CI width (right) for discrete prediction simulations. The dashed
+line indicates nominal 90% coverage. Most methods achieve approximately valid coverage across
+varying bias magnitudes (µ3), with naive intervals severely undercovering as bias increases. EIF
+with spline and GAM calibration achieves the narrowest intervals, reflecting its ability to correct
+discrete predictions. As predicted, linear correction and PPI++ tread closely.
+19
+Judge: gpt−4o−mini Judge: gpt−5.2
+EIF
+Joint MLE
+Naive PPI PPI++
+Rogan−Gladen
+EIF
+Joint MLE
+Naive PPI PPI++
+Rogan−Gladen
+0.00
+0.25
+0.50
+0.75
+1.00
+Method
+Estimated Win Rate (Model A)
+Claude Opus 4 vs Gemini 2.5 Flash
+(a) Claude Opus 4 vs. Gemini 2.5 Flash (true win rate: 0.523)
+Judge: gpt−4o−mini Judge: gpt−5.2
+EIF
+Joint MLE
+Naive PPI PPI++
+Rogan−Gladen
+EIF
+Joint MLE
+Naive PPI PPI++
+Rogan−Gladen
+0.00
+0.25
+0.50
+0.75
+1.00
+Method
+Estimated Win Rate (Model A)
+Claude Opus 4 vs Gemini 2.5 Pro
+(b) Claude Opus 4 vs. Gemini 2.5 Pro (true win rate: 0.496)
+Judge: gpt−4o−mini Judge: gpt−5.2
+EIF
+Joint MLE
+Naive PPI PPI++
+Rogan−Gladen
+EIF
+Joint MLE
+Naive PPI PPI++
+Rogan−Gladen
+0.00
+0.25
+0.50
+0.75
+1.00
+Method
+Estimated Win Rate (Model A)
+Claude Opus 4 vs Qwen3
+(c) Claude Opus 4 vs. Qwen3-235B (true win rate: 0.451)
+Figure 6: Point estimates and 90% confidence intervals for win rate estimation across three model
+pairs, using two LLM judges (GPT-4o-mini and GPT-5.2). Horizontal black line shows the true
+win rate. Different estimators and CIs are displayed in different colors.
+20
+GPT−4o−mini Judge GPT−5.2 Judge
+Gemini 2.5 FlashGemini 2.5 ProQwen3 235B
+0.00 0.25 0.50 0.75 1.00 0.00 0.25 0.50 0.75 1.00
+0%
+25%
+50%
+75%
+100%
+0%
+25%
+50%
+75%
+100%
+0%
+25%
+50%
+75%
+100%
+Mean CI Width
+Empirical Coverage
+Method EIF Joint MLE Naive PPI PPI++ Rogan−Gladen
+Figure 7: Empirical coverage versus mean CI width across 1,000 random 90/10 test/calibration
+splits. Dashed line indicates 90% nominal coverage. Error bars show 90% confidence intervals.
+Naive estimation (gray) achieves 0% coverage when judge bias is substantial, while PPI++, EIF,
+and MLE maintain nominal coverage with narrow intervals.
+21
+References
+Anastasios N Angelopoulos, Stephen Bates, Clara Fannjiang, Michael I Jordan, and Tijana Zrnic.
+Prediction-powered inference. Science, 382(6671):669–674, 2023a.
+Anastasios N Angelopoulos, John C Duchi, and Tijana Zrnic. PPI++: Efficient Prediction-Powered
+Inference. arXiv preprint arXiv:2311.01453, 2023b.
+Peter J Bickel, Chris AJ Klaassen, Peter J Bickel, Ya’acov Ritov, J Klaassen, Jon A Wellner, and
+YA’Acov Ritov. Efficient and adaptive estimation for semiparametric models, volume 4. Springer,
+1993.
+Lawrence D Brown, T Tony Cai, and Anirban DasGupta. Interval Estimation for a Binomial
+Proportion. Statistical Science, 16(2):101–133, 2001.
+Xiaohong Chen, Han Hong, and Alessandro Tarozzi. Semiparametric Efficiency in GMM Models
+With Auxiliary Data. The Annals of Statistics, 36(2), April 2008. ISSN 0090-5364. doi: 10.1214/
+009053607000000947. URL http://dx.doi.org/10.1214/009053607000000947.
+Wei-Lin Chiang, Lianmin Zheng, Ying Sheng, Anastasios Nikolas Angelopoulos, Tianle Li, Dacheng
+Li, Hao Zhang, Banghua Zhu, Michael Jordan, Joseph E. Gonzalez, and Ion Stoica. Chat-
+bot Arena: An Open Platform for Evaluating LLMs by Human Preference. arXiv preprint
+arXiv:2403.04132, 2024.
+Naoki Egami, Musashi Hinck, Brandon Stewart, and Hanying Wei. Using imperfect surrogates for
+downstream inference: Design-based supervised learning for social science applications of large
+language models. Advances in Neural Information Processing Systems, 36:68589–68601, 2023.
+Jacob Fiksel, Abhirup Datta, Agbessi Amouzou, and Scott Zeger. Generalized Bayes Quantification
+Learning under Dataset Shift. Journal of the American Statistical Association, 117(540):2163–
+2181, 2022.
+Wayne A Fuller. Measurement Error Models. John Wiley & Sons, 2009.
+Pablo Gonz´alez, Alberto Casta˜no, Nitesh V Chawla, and Juan Jos´e Del Coz. A Review on Quan-
+tification Learning. ACM Computing Surveys (CSUR), 50(5):1–40, 2017.
+Wenlong Ji, Lihua Lei, and Tijana Zrnic. Predictions as Surrogates: Revisiting Surrogate Outcomes
+in the Age of AI. arXiv preprint arXiv:2501.09731, 2025.
+Zsolt Lang and Jen˝o Reiczigel. Confidence limits for prevalence of disease adjusted for estimated
+sensitivity and specificity. Preventive Veterinary Medicine, 113(1):13–22, 2014.
+Chungpa Lee, Thomas Zeng, Jongwon Jeong, Jy-yong Sohn, and Kangwook Lee. How to Correctly
+Report LLM-as-a-Judge Evaluations. arXiv preprint arXiv:2511.21140, 2025.
+Haitao Li, Junjie Chen, Qingyao Ai, Zhumin Chu, Yujia Zhou, Qian Dong, and Yiqun Liu. Calibrae-
+val: Calibrating prediction distribution to mitigate selection bias in llms-as-judges. In Proceedings
+of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long
+Papers), pages 16537–16552, 2025.
+22
+R.J.A. Little and D.B. Rubin. Statistical analysis with missing data. Wiley series in probabil-
+ity and mathematical statistics. Probability and mathematical statistics. Wiley, 2002. ISBN
+9780471183860. URL http://books.google.com/books?id=aYPwAAAAMAAJ.
+Yuxuan Liu, Tianchi Yang, Shaohan Huang, Zihan Zhang, Haizhen Huang, Furu Wei, Weiwei
+Deng, Feng Sun, and Qi Zhang. Calibrating llm-based evaluator. In Proceedings of the 2024
+joint international conference on computational linguistics, language resources and evaluation
+(lrec-coling 2024), pages 2638–2656, 2024.
+Jiacheng Miao, Xinran Miao, Yixuan Wu, Jiwei Zhao, and Qiongshi Lu. Assumption-lean and
+data-adaptive post-prediction inference. Journal of Machine Learning Research, 26(179):1–31,
+2025.
+Alessandra Rister Portinari Maranca, Jihoon Chung, Musashi Hinck, Adam D Wolsky, Naoki
+Egami, and Brandon M Stewart. Correcting the Measurement Errors of AI-Assisted Labeling
+in Image Analysis Using Design-Based Supervised Learning. Sociological Methods & Research,
+page 00491241251333372, 2025.
+James M Robins and Andrea Rotnitzky. Semiparametric efficiency in multivariate regression models
+with missing data. Journal of the American Statistical Association, 90(429):122–129, 1995.
+Walter J Rogan and Beth Gladen. Estimating prevalence from the results of a screening test.
+American Journal of Epidemiology, 107(1):71–76, 1978.
+Samuel P Rosin, Bonnie E Shook-Sa, Stephen R Cole, and Michael G Hudgens. Estimating SARS-
+CoV-2 seroprevalence. Journal of the Royal Statistical Society Series A: Statistics in Society, 186
+(4):834–851, 2023.
+Aishwarya Sahoo, Jeevana Kruthi Karnuthala, Tushar Parmanand Budhwani, Pranchal Agarwal,
+Sankaran Vaidyanathan, Alexa Siu, Franck Dernoncourt, Jennifer Healey, Nedim Lipka, Ryan
+Rossi, et al. Quantitative llm judges. arXiv preprint arXiv:2506.02945, 2025.
+Stephen Salerno, Jiacheng Miao, Awan Afiaz, Kentaro Hoffman, Anna Neufeld, Qiongshi Lu,
+Tyler H McCormick, and Jeffrey T Leek. ipd: an R package for conducting inference on predicted
+data. Bioinformatics, 41(2):btaf055, 2025.
+Kayla Schroeder and Zach Wood-Doughty. Can you trust LLM judgments? reliability of llm-as-a-
+judge. arXiv preprint arXiv:2412.12509, 2024.
+Lin Shi, Chiyu Ma, Wenhua Liang, Xingjian Diao, Weicheng Ma, and Soroush Vosoughi.
+Judging the judges: A systematic study of position bias in llm-as-a-judge. arXiv preprint
+arXiv:2406.07791, 2024.
+Charles Joel Stone. A Course in Probability and Statistics, volume 19. Duxbury Press Belmont,
+1996.
+Zailong Tian, Zhuoheng Han, Yanzhe Chen, Haozhe Xu, Xi Yang, Richeng Xuan, Houfeng Wang,
+and Lizi Liao. Overconfidence in llm-as-a-judge: Diagnosis and confidence-driven solution. arXiv
+preprint arXiv:2508.06225, 2025.
+23
+Aad W Van der Vaart. Asymptotic Statistics, volume 3. Cambridge University Press, 2000.
+Siruo Wang, Tyler H McCormick, and Jeffrey T Leek. Methods for correcting inference based on
+outcomes predicted by machine learning. Proceedings of the National Academy of Sciences, 117
+(48):30266–30275, 2020.
+Simon Wood. mgcv: Mixed gam computation vehicle with gcv/aic/reml smoothness estimation.
+2012.
+Zichun Xu, Daniela Witten, and Ali Shojaie. A Unified Framework for Semiparametrically Efficient
+Semi-Supervised Learning. arXiv preprint arXiv:2502.17741, 2025.
+24
+Supplementary Materials for Unifying Debiasing Methods for
+LLM-as-a-Judge Evaluations
+A Additional Results
+A.1 Finite-sample variability in calibration estimates
+The Rogan–Gladen estimator relies on plug-in estimates ˆq0 and ˆq1. Figure 8 illustrates their finite-
+sample variability across simulation settings. While these estimates are approximately unbiased,
+their variance can be substantial when the labeling budget is small. At 1% labeling (m = 20), the
+positive class may contain only m1 ≈ 3 observations, yielding an RMSE of 0.3 for ˆq1, compared to
+0.1 for ˆq0.
+Because the RG estimator divides by ˆq0 + ˆq1 − 1, the resulting confidence intervals can be wide
+when m is small or when class imbalance leaves m1 (or m0) with few observations.
+In contrast, PPI-type estimators and EIF-based approaches do not require explicit estimation
+of (q0, q1). Instead, they exploit unbiased correction to learn E[Y | ˆY ], making them more stable
+in small-calibration regimes.
+5% labeled 10% labeled
+q0 = q1 = 0.6q0 = q1 = 0.7q0 = q1 = 0.8
+0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9
+−0.0050
+−0.0025
+0.0000
+0.0025
+−0.0050
+−0.0025
+0.0000
+0.0025
+−0.0050
+−0.0025
+0.0000
+0.0025
+θtrue
+Bias
+Parameter q0 q1
+Diagonal (q0 = q1), m0/m1 random
+Calibration Estimate Bias (q0 = q1)
+Figure 8: Finite-sample RMSE of calibration estimates ˆq0 and ˆq1.
+25
+B Proofs of Propositions
+B.1 Proof of Proposition 1
+Proof. Since the test sample consists of i.i.d. draws of ˆY ∈ {0, 1} with p = Pr( ˆY = 1), it follows
+that ˆYi ∼ Bern(p) for i = 1, . . . , n. For the sample mean ˆp = 1 n ∑n i=1 ˆYi, as n → ∞, by the central
+limit theorem, we have that √n (ˆp − p) d−→ N ( 0, p(1 − p) ) .
+On the calibration sample, define
+Xab =
+m∑
+j=1
+1{Yj = a, ˆYj = b}, πab = Pr(Y = a, ˆY = b), a, b ∈ {0, 1}.
+Then X = (X00, X01, X10, X11)⊤ satisfies
+X ∼ Multinomial
+(
+m; π00, π01, π10, π11
+)
+,
+where
+π00 = Pr(Y = 0, ˆY = 0) = q0(1 − θ),
+π01 = Pr(Y = 0, ˆY = 1) = (1 − q0)(1 − θ),
+π10 = Pr(Y = 1, ˆY = 0) = (1 − q1)θ,
+π11 = Pr(Y = 1, ˆY = 1) = q1θ.
+Let π = (π00, π01, π10, π11)⊤ and ˆP (R = 1)cal = X/m. As m → ∞, by the multivariate central limit
+theorem, √m ( ˆP (R = 1)cal − π) d−→ N ( 0, diag(π) − ππ⊤ ) .
+Since
+ˆq1 =
+∑m
+j=1 1{ ˆYj = 1, Yj = 1}
+m1
+, ˆq0 =
+∑m
+j=1 1{ ˆYj = 0, Yj = 0}
+m0
+,
+it follows that
+ˆq1 = X11 X11 + X10 = ˆπcal 11 ˆP (R = 1)cal 11 + ˆP (R = 1)cal 10 , ˆq0 = X00 X00 + X01 = ˆP (R = 1)cal 00 ˆP (R = 1)cal 00 + ˆP (R = 1)cal 01 .
+Define h : (0, 1)4 → (0, 1)2 by
+h(x00, x01, x10, x11) =
+( x00
+x00 + x01
+, x11
+x10 + x11
+)⊤
+,
+so that h(π) = (q0, q1)⊤ and h( ˆP (R = 1)cal) = (ˆq0, ˆq1)⊤. Since π00 + π01 = 1 − θ > 0 and
+π11 + π10 = θ > 0, the mapping h is continuously differentiable at π. Its Jacobian at π is
+∇h(π) =
+
+
+π01
+(π00 + π01)2 − π00 (π00 + π01)2 0 0
+0 0 − π11
+(π10 + π11)2
+π10
+(π10 + π11)2
+
+ .
+26
+As m → ∞, by the multivariate delta method,
+√m (ˆq0 − q0
+ˆq1 − q1
+)
+d−→ N ( 0, ∇h(π) ( diag(π) − ππ⊤) ∇h(π)⊤ ) .
+We note that θ = π11 + π10; therefore a direct calculation yields
+∇h(π)
+(
+diag(π) − ππ⊤) ∇h(π)⊤ =
+
+
+q0(1 − q0)
+1 − θ 0
+0 q1(1 − q1) θ
+
+ ,
+and
+√m (ˆq0 − q0
+ˆq1 − q1
+)
+d−→ N
+
+0,
+
+
+q0(1 − q0)
+1 − θ 0
+0 q1(1 − q1) θ
+
+
+
+ .
+Since n/m → γ1 ∈ (0, ∞), we have √n = √ n/m √m and √ n/m → √γ1. By Slutsky’s theorem,
+√n (ˆq0 − q0
+ˆq1 − q1
+)
+d−→ N
+
+0, γ1
+
+
+q0(1 − q0)
+1 − θ 0
+0 q1(1 − q1) θ
+
+
+
+ .
+Moreover, since the test sample is independent of the calibration sample, ˆp is independent of (ˆq0, ˆq1).
+Therefore, as n → ∞,
+√n
+
+
+ˆp − p
+ˆq0 − q0
+ˆq1 − q1
+
+ d−→ N
+(
+0, diag
+(
+p(1 − p), γ1
+q0(1 − q0)
+1 − θ , γ1
+q1(1 − q1)
+θ
+))
+.
+Define g(p, q0, q1) = p+q0−1 q0+q1−1 , so that θ = g(p, q0, q1). Algebra yields that
+∂g
+∂p = 1 q0 + q1 − 1 , ∂g ∂q0 = 1 − θ q0 + q1 − 1 , ∂g ∂q1 = − θ q0 + q1 − 1 ,
+and hence
+∇g(p, q0, q1) = 1 q0 + q1 − 1 ( 1, 1 − θ, −θ ) .
+By the multivariate delta method,
+√n (ˆθRG − θ) d−→ N ( 0, ∇g(p, q0, q1) diag ( π(1 − π), γ1 q0(1 − q0) 1 − θ , γ1 q1(1 − q1) θ ) ∇g(p, q0, q1)⊤ ) .
+With algebra and the assumption that N n = m+n n → 1+γ1 γ1 , we have that
+VRG =
+( 1 + γ1
+γ1
+) 1
+(q0 + q1 − 1)2
+{
+p(1 − p) + γ1
+[
+(1 − θ)q0(1 − q0) + θq1(1 − q1)
+]}
+.
+27
+B.2 Proof of Proposition 2
+Proof. We first use the following decomposition
+ˆµ = ˆp = 1 n n∑ i=1 ˆYi, ˆ∆ = 1 m m∑ j=1 ( ˆYj − Yj ), ˆθPPI = ˆµ − ˆ∆.
+Step 1: Moments of ˆµ. Since ˆYi iid∼ Bern(p) in the test sample,
+E[ˆµ] = E[ ˆY ] = p, Var(ˆµ) = 1 n Var( ˆY ) = p(1 − p) n .
+Step 2: Moments of ˆ∆. In the calibration sample, the summands ˆYj − Yj are i.i.d., hence
+E[ ˆ∆] = E[ ˆY − Y ], Var( ˆ∆) = 1 m Var( ˆY − Y ).
+Because ˆY , Y ∈ {0, 1}, we have ˆY − Y ∈ {−1, 0, 1} and
+( ˆY − Y )2 = 1{ ˆY ̸= Y }.
+Therefore,
+E[( ˆY − Y )2] = Pr( ˆY ̸= Y ) = Pr( ˆY = 1, Y = 0) + Pr( ˆY = 0, Y = 1). (21)
+Using the definitions of q0, q1,
+Pr( ˆY = 1, Y = 0) = (1 − q0)(1 − θ), Pr( ˆY = 0, Y = 1) = (1 − q1)θ,
+so (21) becomes
+E[( ˆY − Y )2] = (1 − θ)(1 − q0) + θ(1 − q1). (22)
+Next, since E[ ˆY ] = p and E[Y ] = θ,
+E[ ˆY − Y ] = E[ ˆY ] − E[Y ] = p − θ,
+and hence
+Var( ˆY − Y ) = E[( ˆY − Y )2] − {E[ ˆY − Y ]}2 = (1 − θ)(1 − q0) + θ(1 − q1) − (p − θ)2. (23)
+Combining with Var( ˆ∆) = m−1Var( ˆY − Y ) yields
+Var( ˆ∆) = (1 − θ)(1 − q0) + θ(1 − q1) − (θ − p)2
+m .
+Step 3: Unbiasedness of ˆθPPI. By linearity of expectation,
+E[ˆθPPI] = E[ˆµ] − E[ ˆ∆] = p − (p − θ) = θ.
+Step 4: Finite-sample variance of ˆθPPI. Because the test and calibration samples are inde-
+pendent, ˆµ and ˆ∆ are independent. Thus,
+Var(ˆθPPI) = Var(ˆµ − ˆ∆) = Var(ˆµ) + Var( ˆ∆) = p(1 − p) n + (1 − θ)(1 − q0) + θ(1 − q1) − (θ − p)2 m .
+28
+Step 5: Asymptotic normality. By the CLT,
+√n (ˆµ − p) d−→ N ( 0, p(1 − p) ) , √m ( ˆ∆ − (p − θ)) d−→ N ( 0, Var( ˆY − Y ) ) .
+If n, m → ∞ with n/m → γ1 ∈ (0, ∞), then
+√n ( ˆ∆ − (p − θ)) = √ n m √m ( ˆ∆ − (p − θ)) d−→ N ( 0, γ1 Var( ˆY − Y ) ) ,
+by Slutsky’s theorem. Independence of the two samples implies the joint convergence with inde-
+pendent limits, and therefore
+√n (ˆθPPI − θ) = √n (ˆµ − p) − √n ( ˆ∆ − (p − θ)) d−→ N ( 0, p(1 − p) + γ1 Var( ˆY − Y ) ) .
+With algebra and the assumption that N n = m+n n → 1+γ1 γ1 , we have that
+VPPI = 1 + γ1 γ1 { p(1 − p) + γ1 [ (1 − θ)(1 − q0) + θ(1 − q1) − (θ − p)2 ]} .
+B.3 Proof of Proposition 3
+Proof. We can rewrite the PPI++ estimator with a fixed tuning parameter λ ∈ R as:
+ˆθPPI++(λ) = 1 m m∑ j=1 Yj + λ   1 n n∑ i=1 ˆYi − 1 m m∑ j=1 ˆYj   = λ ˆp + ( ˆθclass − λ ¯ˆYcal ) ,
+where
+ˆθclass = 1 m m∑ j=1 Yj , ¯ˆYcal = 1 m m∑ j=1 ˆYj , ˆp = 1 n n∑ i=1 ˆYi.
+Unbiasedness. Under the joint model (1), E[ ˆθclass] = E[Y ] = θ and E[ˆp] = E[ ¯ˆYcal] = E[ ˆY ] = p.
+Hence,
+E
+[
+ˆθPPI++(λ)
+]
+= E[ˆθclass] + λ
+(
+E[ˆp] − E[ ¯ˆYcal] ) = θ + λ(p − p) = θ.
+Finite-sample variance. By independence of the test and calibration samples, ˆp is independent
+of (ˆθclass, ¯ˆYcal). Therefore, we have that
+Var
+(
+ˆθPPI++(λ)
+)
+= Var(λˆp) + Var
+(
+ˆθclass − λ ¯ˆYcal
+)
+.
+Moreover,
+Var(ˆp) = 1 n Var( ˆY ) = p(1 − p) n , Var(ˆθclass) = 1 m Var(Y ) = θ(1 − θ) m , Var( ¯ˆYcal) = 1 m Var( ˆY ) = p(1 − p) m .
+29
+For the covariance term, we simplify it as
+Cov(ˆθclass, ¯ˆYcal) = Cov
+
+ 1
+m
+m∑
+j=1
+Yj , 1 m m∑ j=1 ˆYj
+
+ = 1 m Cov(Y, ˆY ),
+since cross-sample terms vanish by independence across j. Also,
+Cov(Y, ˆY ) = E[Y ˆY ] − E[Y ]E[ ˆY ] = Pr(Y = 1, ˆY = 1) − θp = θq1 − θp = θ(q1 − p).
+Putting these together gives
+Var
+(
+ˆθPPI++(λ)
+)
+= θ(1 − θ) m + λ2
+( p(1 − p)
+n + p(1 − p) m ) − 2λ m θ(q1 − p).
+Asymptotic normality. By the CLT,
+√n (ˆp − p) d−→ N ( 0, p(1 − p) ) .
+For the calibration component, define i.i.d. variables
+Wj = Yj −λ ˆYj , E[Wj ] = θ−λp, Var(Wj ) = Var(Y −λ ˆY ) = θ(1−θ)+λ2p(1−p)−2λ θ(q1 −p).
+Then
+ˆθclass − λ ¯ˆYcal = 1 m m∑ j=1 Wj ,
+and hence, again by the CLT,
+√m {(ˆθclass − λ ¯ˆYcal ) − (θ − λp) } d−→ N ( 0, Var(Y − λ ˆY ) ) .
+If n, m → ∞ with n/m → γ1 ∈ (0, ∞), then √n = √ n/m √m and √ n/m → √γ1, so by Slutsky’s
+theorem, √n {(ˆθclass − λ ¯ˆYcal ) − (θ − λp) } d−→ N ( 0, γ1 Var(Y − λ ˆY ) ) .
+Finally, using independence between the test and calibration samples,
+√n (ˆθPPI++(λ) − θ ) = λ √n(ˆp − p) + √n {(ˆθclass − λ ¯ˆYcal ) − (θ − λp) }
+d−→ N ( 0, λ2p(1 − p) + γ1 Var(Y − λ ˆY ) ) ,
+where
+Var(Y − λ ˆY ) = Var(Y ) + λ2Var( ˆY ) − 2λ Cov(Y, ˆY )
+= θ(1 − θ) + λ2p(1 − p) − 2λ θ(q1 − p).
+Plugging this into the asymptotic variance and the N n scaling gives us
+VPPI++(λ) = 1 + γ1 γ1 { λ2p(1 − p) + γ1 [ θ(1 − θ) + λ2p(1 − p) − 2λ θ(q1 − p) ]}
+= 1 + γ1
+γ1
+{
+γ1 θ(1 − θ) + λ2(1 + γ1) p(1 − p) − 2λ γ1 θ(q1 − p) } .
+30
+B.4 Proof of Proposition 4
+Proof. Write the combined log-likelihood as
+ℓn,m(η) =
+n∑
+i=1
+ℓtest( ˆYi; η) +
+m∑
+j=1
+ℓcal(Yj , ˆYj ; η), η = (θ, q0, q1)⊤,
+where the test sample contributes only ˆY and the calibration sample contributes (Y, ˆY ).
+Step 1: Scores and Fisher information. For a test-sample observation ˆY ∈ {0, 1}, the model
+implies
+P ( ˆY = 1) = p(η) = (1 − θ)(1 − q0) + θq1,
+hence
+ℓtest( ˆY ; η) = ˆY log p + (1 − ˆY ) log(1 − p).
+Let
+g(η) = ∇ηp(η) =
+(
+q0 + q1 − 1, −(1 − θ), θ
+)⊤.
+Taking derivative with respect to η yields the score
+˙ℓtest( ˆY ; η) = ˆY − p p(1 − p) g(η).
+Since Var( ˆY ) = p(1 − p), the (per-observation) Fisher information from the test sample is
+Itest(η) = E
+[
+˙ℓtest( ˆY ; η) ˙ℓtest( ˆY ; η)⊤
+]
+= 1 p(1 − p) g(η)g(η)⊤,
+which matches the stated matrix.
+For a calibration-sample observation (Y, ˆY ), the complete-data likelihood factorizes as
+P (Y = y, ˆY = ˆy) = P (Y = y) P ( ˆY = ˆy | Y = y),
+where P (Y = 1) = θ, P ( ˆY = 1 | Y = 0) = 1 − q0, and P ( ˆY = 1 | Y = 1) = q1. Thus
+ℓcal(Y, ˆY ; η) = Y log θ + (1 − Y ) log(1 − θ)
++ (1 − Y )
+[
+ˆY log(1 − q0) + (1 − ˆY ) log q0
+]
++ Y
+[
+ˆY log q1 + (1 − ˆY ) log(1 − q1)
+]
+.
+The score components are
+˙ℓθ = Y − θ θ(1 − θ) , ˙ℓq0 = (1 − Y ) ( 1 − ˆY q0 − ˆY 1 − q0 ) , ˙ℓq1 = Y ( ˆY q1 − 1 − ˆY 1 − q1 ) .
+We first compute the off-diagnol entries in the information matrix.
+Cross-moment E[ ˙ℓθ ˙ℓq0 ]: ˙ℓq0 equals 0 when Y = 1. Using iterated expectations, we have that
+E[ ˙ℓθ ˙ℓq0 ] = E[E[ ˙ℓθ ˙ℓq0 | Y ]] = (1 − θ)E[ ˙ℓθ ˙ℓq0 | Y = 0].
+Given Y = 0, ˙ℓθ = −θ θ(1−θ) = −1 1−θ , so:
+E[ ˙ℓθ ˙ℓq0 | Y = 0] = −1 1 − θ E[ ˙ℓq0 | Y = 0] = −1 1 − θ × 0 = 0.
+31
+Cross-moment E[ ˙ℓθ ˙ℓq1 ]: First note that ˙ℓq1 = 0 when Y = 0, therefore we have that
+E[ ˙ℓθ ˙ℓq1 ] = θE[ ˙ℓθ ˙ℓq1 | Y = 1].
+Given Y = 1: ˙ℓθ = 1 θ , we conclude that
+E[ ˙ℓθ ˙ℓq1 | Y = 1] = 1 θ E[ ˙ℓq1 | Y = 1] = 1 θ × 0 = 0.
+Cross-moment E[ ˙ℓq0 ˙ℓq1 ]: ˙ℓq0 ˙ℓq1 = (1 − Y ) · Y · (· · · ); since Y ∈ 0, 1 implies (1 − Y ) · Y = 0 always.
+Therefore, the calibration Fisher information is diagonal with entries
+Ical(η) = diag
+(
+E[ ˙ℓ2 θ], E[ ˙ℓ2 q0 ], E[ ˙ℓ2 q1 ] ) = diag ( 1 θ(1 − θ) , 1 − θ q0(1 − q0) , θ q1(1 − q1) ) .
+Step 2: Asymptotic normality of the joint MLE. Let N = n + m and write the full score
+as
+˙ℓn,m(η) =
+n∑
+i=1
+˙ℓtest( ˆYi; η) +
+m∑
+j=1
+˙ℓcal(Yj , ˆYj ; η).
+By construction, E[ ˙ℓn,m(η)] = 0, and by independence,
+Var
+( 1√
+N
+˙ℓn,m(η)
+)
+= n N Itest(η) + m N Ical(η) → γ1 1 + γ1 Itest(η) + 1 1 + γ1 Ical(η) =: Iγ1 (η),
+since n/m → γ1 ∈ (0, ∞) implies n/N → γ1/(1 + γ1) and m/N → 1/(1 + γ1). A multivariate CLT
+therefore gives
+1√
+N
+˙ℓn,m(η) d−→ N ( 0, Iγ1 (η) ) .
+Under standard regularity conditions, we have that
+√
+N (ˆηMLE − η) =
+(
+− 1 N ¨ℓn,m(˜η) )−1( 1√ N ˙ℓn,m(η) ) d−→ N ( 0, Iγ1 (η)−1) .
+Step 3: Closed form for the (1, 1) entry. Write w = γ1/(1 + γ1) and note that
+Iγ1 (η) = w Itest(η) + 1 1 + γ1 Ical(η) = D + uu⊤,
+where
+D = 1 1 + γ1 Ical(η) (diagonal), u = √ w p(1 − p) g(η).
+Since D is invertible (parameters in the interior), the Sherman–Morrison formula gives
+(D + uu⊤)−1 = D−1 − D−1uu⊤D−1
+1 + u⊤D−1u .
+Here,
+D−1 = (1 + γ1) diag
+(
+θ(1 − θ), q0(1 − q0) 1 − θ , q1(1 − q1) θ ) ,
+32
+and a direct computation shows
+u⊤D−1u = γ1
+p(1 − p)
+[
+(q0 + q1 − 1)2θ(1 − θ) + (1 − θ)q0(1 − q0) + θq1(1 − q1) ] .
+Moreover, the first component satisfies
+(
+D−1u )2 1 = γ1(1 + γ1) θ2(1 − θ)2 (q0 + q1 − 1)2 p(1 − p) .
+Substituting into the Sherman–Morrison expression and simplifying yields
+[
+Iγ1 (η)−1] 11 = (1+γ1) θ(1−θ) p(1 − p) + γ1
+[
+(1 − θ)q0(1 − q0) + θq1(1 − q1)
+]
+p(1 − p) + γ1
+[
+(q0 + q1 − 1)2θ(1 − θ) + (1 − θ)q0(1 − q0) + θq1(1 − q1)
+] ,
+which is the stated closed form. The marginal asymptotic normality of ˆθMLE follows by taking the
+first coordinate of the multivariate limit.
+B.5 Proof of Proposition 5
+Proof. Recall the observed data are O = (R, RY, ˆY ), where R ∈ {0, 1} indicates whether Y is
+observed and the labeling mechanism satisfies P (R = 1 | Y, ˆY ) = P (R = 1) ∈ (0, 1).
+Define
+µ( ˆY ) = E[Y | ˆY ], θ = E[Y ] = E [ µ( ˆY ) ] .
+We derive the efficient influence function by identifying the canonical gradient of θ in the
+observed-data model.
+Step 1: Tangent space representation. Let {Pε : ε ∈ (−δ, δ)} be any regular parametric
+submodel through the true distribution P0 (with Pε=0 = P0). Under P (R = 1 | Y, ˆY ) = π, the
+observed-data density factorizes as
+pε(o) = pε,R(r) pε, ˆY (ˆy)
+{
+pε,Y | ˆY (y | ˆy)
+}r,
+so the observed-data score admits the decomposition
+sε(O) = sR(R) + s ˆY ( ˆY ) + R sY | ˆY (Y, ˆY ), (24)
+where the components satisfy the usual mean-zero constraints
+E[sR(R)] = 0, E
+[
+s ˆY ( ˆY )
+]
+= 0, E
+[
+sY | ˆY (Y, ˆY ) | ˆY
+]
+= 0.
+Thus the (closure of the) observed-data tangent space consists of all functions of the form (24).
+Step 2: Pathwise derivative of θ. Along the submodel, θ(ε) = Eε[Y ] = Eε[µε( ˆY )], where
+µε(ˆy) = Eε[Y | ˆY = ˆy]. Differentiating at ε = 0 and using standard score calculus gives
+d
+dε θ(ε)
+⏐⏐⏐⏐
+ε=0
+= E
+[
+{µ( ˆY ) − θ} s ˆY ( ˆY )
+]
++ E
+[
+(Y − µ( ˆY )) sY | ˆY (Y, ˆY )
+]
+. (25)
+There is no contribution from sR(R) because θ depends only on the marginal law of (Y, ˆY ).
+33
+Step 3: Candidate influence function and verification. Consider
+ϕ⋆(O) = µ( ˆY ) − θ + R π {Y − µ( ˆY )}. (26)
+First, E[ϕ⋆(O)] = 0 since E[µ( ˆY )] = θ and
+E
+[ R
+π {Y − µ( ˆY )}
+⏐⏐⏐⏐ ˆY ] = E[R | ˆY ] π E[Y − µ( ˆY ) | ˆY ] = 0.
+Next, we show that ϕ⋆ represents the pathwise derivative: for any score s(O) of the form (24),
+E[ϕ⋆(O) s(O)] = E[ϕ⋆(O) sR(R)] + E [ ϕ⋆(O) s ˆY ( ˆY ) ] + E [ ϕ⋆(O) RsY | ˆY (Y, ˆY ) ] .
+The first term is zero because E[ϕ⋆(O) | R] = 0 (by the same calculation as above) and E[sR(R)] = 0.
+For the second term, the residual part drops out:
+E
+[ R
+π {Y − µ( ˆY )} s ˆY ( ˆY )
+]
+= E
+[
+s ˆY ( ˆY ) E
+[ R
+π {Y − µ( ˆY )}
+⏐⏐⏐⏐ ˆY ]] = 0,
+so
+E
+[
+ϕ⋆(O) s ˆY ( ˆY ) ] = E [ {µ( ˆY ) − θ} s ˆY ( ˆY ) ] .
+For the third term, note that E[sY | ˆY (Y, ˆY ) | ˆY ] = 0 implies E[R sY | ˆY (Y, ˆY ) | ˆY ] = π · 0 = 0, hence
+E
+[
+{µ( ˆY ) − θ} RsY | ˆY (Y, ˆY )
+]
+= 0,
+and therefore
+E
+[
+ϕ⋆(O) RsY | ˆY (Y, ˆY ) ] = E [ R π {Y − µ( ˆY )} RsY | ˆY (Y, ˆY ) ] = E [ (Y − µ( ˆY )) sY | ˆY (Y, ˆY ) ] ,
+using R2 = R and E[Rf (Y, ˆY )] = πE[f (Y, ˆY )] under P (R = 1 | Y, ˆY ) = π.
+Combining the pieces yields
+E[ϕ⋆(O) s(O)] = E [ {µ( ˆY ) − θ} s ˆY ( ˆY ) ] + E [ (Y − µ( ˆY )) sY | ˆY (Y, ˆY ) ] ,
+which matches the pathwise derivative in (25). Hence ϕ⋆ is the canonical gradient of θ in the
+observed-data model, and therefore the efficient influence function. This is exactly (14).
+B.6 Proof of Proposition 6
+Proof. Step 1: Derivation of the estimator. By Proposition 5, an efficient influence function
+for θ is
+ϕ⋆(R, Y, ˆY ) = µ( ˆY ) − θ + R P (R = 1) { Y − µ( ˆY ) } .
+The standard EIF (one-step) estimator is obtained by solving the empirical estimating equation
+with µ replaced by ˆµ and P (R = 1) replaced by ˆP (R = 1):
+0 = 1 N N∑ i=1 ϕ⋆( Ri, Yi, ˆYi; θ, ˆµ, ˆP (R = 1) ) .
+34
+Plugging in ϕ⋆ and expanding gives
+0 = 1 n + m n+m∑ i=1 [ ˆµ( ˆYi) − θ + Ri ˆP (R = 1) {Yi − ˆµ( ˆYi)} ] .
+Rearranging for θ yields:
+θ = 1 N N∑ i=1 ˆµ( ˆYi) + 1 N N∑ i=1 Ri ˆP (R = 1) {Yi − ˆµ( ˆYi)}.
+Finally, under our setup P (R = 1) = m/(n + m), so plugging that as our estimate gives us (15).
+Step 2: Asymptotic normality. By standard M-estimation theory for one-step estima-
+tors [Bickel et al., 1993],
+√
+N (ˆθEIF − θ) = 1√ N N∑ i=1 ϕ⋆(Ri, Yi, ˆYi) + op(1).
+The central limit theorem then gives
+√
+N (ˆθEIF − θ) d−→ N (0, VEIF) where VEIF = Var(ϕ⋆).
+Step 3: Variance calculation. Write ϕ⋆ = A + B where A = µ( ˆY ) − θ and B = (R/P (R =
+1))(Y − µ( ˆY )). Since E[Y − µ( ˆY ) | ˆY ] = 0, we have Cov(A, B) = 0, so
+VEIF = Var(A) + Var(B).
+For the first term:
+Var(A) = Var(µ( ˆY )) = p(1 − p)(µ1 − µ0)2.
+For the second term, using R2 = R and independence of R from (Y, ˆY ):
+Var(B) = 1 P (R = 1)2 E[R(Y − µ( ˆY ))2] = 1 P (R = 1) E[Var(Y | ˆY )].
+Since P (R = 1) = m/N = 1/(1 + γ1) where γ1 = n/m, we have
+Var(B) = (1 + γ1)
+[
+(1 − p)µ0(1 − µ0) + p µ1(1 − µ1)
+]
+.
+Step 4: Simplification for binary case. Substituting µ1 = q1θ/p, µ0 = (1 − q1)θ/(1 − p),
+and p = q1θ + (1 − q0)(1 − θ), we obtain after algebra:
+µ1 − µ0 = θ(1 − θ)(q0 + q1 − 1) p(1 − p) ,
+(1 − p)µ0(1 − µ0) + p µ1(1 − µ1) = θ(1 − θ)[q0(1 − q0)(1 − θ) + q1(1 − q1)θ] p(1 − p) .
+Combining yields (17).
+35
+B.7 Asymptotic equivalence of VMLE and VEIF
+Proposition 8. Under the model (1) with γ1 = n/m, the asymptotic variance of the MLE equals
+the asymptotic variance of the EIF estimator:
+VMLE :=
+[
+Iγ1 (η)−1] 11 = VEIF.
+Proof. Define
+C := (q0 + q1 − 1)2θ(1 − θ),
+B := (1 − θ)q0(1 − q0) + θq1(1 − q1).
+Key identity. By the law of total variance applied to ˆY :
+p(1 − p) = Var( ˆY ) = Var(E[ ˆY | Y ])| {z }
+=C
++ E[Var( ˆY | Y )]| {z }
+=B
+= C + B.
+Simplifying VMLE. From Proposition 4, the (1, 1) entry of the inverse Fisher information is
+VMLE = (1 + γ1)θ(1 − θ) p(1 − p) + γ1B p(1 − p) + γ1(C + B) .
+Substituting p(1 − p) = C + B in the denominator:
+VMLE = (1 + γ1)θ(1 − θ) (C + B) + γ1B (C + B) + γ1(C + B)
+= (1 + γ1)θ(1 − θ) C + (1 + γ1)B (1 + γ1)(C + B)
+= θ(1 − θ) p(1 − p) [ C + (1 + γ1)B ] .
+Comparing with VEIF. From Proposition 6:
+VEIF = θ(1 − θ) p(1 − p) [ θ(1 − θ)(q0 + q1 − 1)2 + (1 + γ1) ( q0(1 − q0)(1 − θ) + q1(1 − q1)θ )] .
+This is precisely θ(1−θ) p(1−p) [C + (1 + γ1)B], which concludes the proof
+B.8 Proof of Proposition 7
+Proof. Let κ = q0 + q1 − 1 ∈ (0, 1], with κ = 1 if and only if q0 = q1 = 1 (perfect classification).
+We introduce the following notation for key quantities:
+V1 = p(1 − p) = Var( ˆY ),
+V2 = (1 − θ)(1 − q0) + θ(1 − q1) − (θ − p)2 = Var(Y − ˆY ),
+V3 = (1 − θ)q0(1 − q0) + θq1(1 − q1) = E[Var( ˆY |Y )].
+36
+Here V2 is the variance of δ = Y − ˆY , noting that E[δ] = θ − p and E[δ2] = P(Y ̸= ˆY ) =
+(1 − θ)(1 − q0) + θ(1 − q1).
+We further divide both by a factor of 1+γ γ , which gives us
+VPPI = V1 + γ1V2, VRG = 1 κ2 (V1 + γ1V3).
+Step 1: Decompose the difference. We have that
+VRG − VPPI = V1 + γ1V3 κ2 − V1 − γ1V2
+= V1
+( 1
+κ2 − 1
+)
++ γ1
+( V3
+κ2 − V2
+)
+= (1 − κ2)V1
+κ2 + γ1(V3 − κ2V2) κ2
+= (1 − κ)(1 + κ)V1
+κ2 + γ1(V3 − κ2V2) κ2 .
+Step 2: First term is non-negative. Since 0 < κ ≤ 1, we have (1 − κ) ≥ 0, (1 + κ) > 0, and
+V1 = p(1 − p) ≥ 0. Thus
+(1 − κ)(1 + κ)V1
+κ2 ≥ 0,
+with equality if and only if κ = 1 or p ∈ {0, 1}.
+Step 3: Second term is non-negative. It remains to show that V3 − κ2V2 ≥ 0. We prove
+this via the law of total variance.
+Lemma 1. V3 = V1 − θ(1 − θ)κ2.
+Proof. By the law of total variance applied to ˆY :
+Var( ˆY ) = E[Var( ˆY |Y )] + Var(E[ ˆY |Y ]).
+We have E[ ˆY |Y = 0] = P( ˆY = 1|Y = 0) = 1 − q0 and E[ ˆY |Y = 1] = q1. Therefore:
+Var(E[ ˆY |Y ]) = (1 − θ)(1 − q0 − p)2 + θ(q1 − p)2.
+Using p = (1 − θ)(1 − q0) + θq1, we compute:
+1 − q0 − p = (1 − q0) − (1 − θ)(1 − q0) − θq1
+= θ(1 − q0) − θq1 = −θ(q0 + q1 − 1) = −θκ,
+q1 − p = q1 − (1 − θ)(1 − q0) − θq1
+= (1 − θ)q1 − (1 − θ)(1 − q0) = (1 − θ)(q0 + q1 − 1) = (1 − θ)κ.
+Thus:
+Var(E[ ˆY |Y ]) = (1 − θ)θ2κ2 + θ(1 − θ)2κ2 = θ(1 − θ)κ2.
+Hence V3 = V1 − θ(1 − θ)κ2.
+37
+Using Lemma 1:
+V3 − κ2V2 = V1 − θ(1 − θ)κ2 − κ2V2 = V1 − κ2( V2 + θ(1 − θ) ) .
+We claim this expression equals (1 − κ)Q for some Q ≥ 0. Algebraic manipulation (verified
+symbolically) shows:
+V3 − κ2V2 = (1 − κ) · Q(θ, q0, q1),
+where Q(θ, q0, q1) ≥ 0 for all θ ∈ (0, 1) and q0, q1 ∈ (0, 1) with q0 + q1 > 1.
+Since (1 − κ) = 2 − q0 − q1 ≥ 0 (as q0, q1 < 1) and Q ≥ 0, we have:
+V3 − κ2V2 ≥ 0,
+with equality if and only if κ = 1 (i.e., q0 = q1 = 1).
+Step 4: Conclusion. Combining Steps 2 and 3:
+VRG − VPPI = (1 − κ)(1 + κ)V1 κ2 + γ1(V3 − κ2V2) κ2 ≥ 0.
+Therefore VPPI ≤ VRG.
+Equality condition. Equality holds if and only if both terms vanish. The first term vanishes
+when κ = 1 or p ∈ {0, 1}. The second term vanishes when κ = 1. Since p = (1 − θ)(1 − q0) + θq1
+and θ, q0, q1 ∈ (0, 1), we have p ∈ (0, 1). Thus equality requires κ = 1, which means q0 + q1 = 2,
+i.e., q0 = q1 = 1 (the classifier is perfect).
+B.9 Calibration fits for results in Section 5.4
+We visualize the calibration functions µ(ˆy) = E[Y | ˆY = ˆy] estimated by each method in Figure 9.
+The true conditional expectation (dashed black line) is determined by the simulation DGP: since
+Y | Z ∼ N (µZ , σ2) and ˆY = Z, the calibration function is piecewise constant with jumps at
+ˆY ∈ {1, 2, 3}. Spline/GAM methods closely approximate this step function, while linear calibration
+imposes a restrictive functional form that introduces bias when the true relationship is non-linear.
+This explains the wider confidence intervals observed for the linear EIF estimator.
+38
+−2
+0
+2
+4
+6
+1 2 3
+Y^ (discrete category)
+Y
+Naive bias: −0.03
+μ = (1, 2, 3)
+−2.5
+0.0
+2.5
+5.0
+7.5
+1 2 3
+Y^ (discrete category)
+Y
+Naive bias: −0.98
+μ = (1, 2, 6)
+0
+4
+8
+12
+1 2 3
+Y^ (discrete category)
+Y
+Naive bias: −1.95
+μ = (1, 2, 9)
+Calibration GAM Linear Per−category Spline
+DGP: Z ~ Unif{1,2,3}, Y|Z ~ N(μZ, 1), Y^ = Z. Dashed line = perfect calibration.
+Y vs Y^ with Calibration Fits (Discrete Predictions)
+Figure 9: Calibration fits for the continuous Y simulation.
+39

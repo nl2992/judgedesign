@@ -1,0 +1,1884 @@
+OPTIMAL DESIGN FOR ACTIVE PREFERENCE LEARN-
+ING WITH BIASED LLM JUDGES
+Zhongman Du1 Huiming Zhang1 Haodong Zhu1,2 Baochang Zhang1,3
+1Beihang University 2Zhongguancun Academy
+3Hangzhou Innovation Institute of Beihang University
+ABSTRACT
+Learning from human preferences is central to large language model (LLM) align-
+ment, but human preference annotation is costly. Active preference learning re-
+duces this cost by selecting informative comparisons, and LLM judges can provide
+additional scalable feedback. However, the preferences of the judges may devi-
+ate from those of the target human population. Even after calibration on trusted
+reference data, active acquisition can shift the comparison distribution and expose
+residual judge bias. We therefore incorporate judge deviations into the acquisition
+design rather than relying on a separate calibration stage. Under joint estima-
+tion, comparisons that appear highly informative about the reward may also re-
+flect judge bias and therefore provide less information about human preferences.
+To address this issue, we propose Nuisance-Adjusted Optimal Design (NAOD),
+a comparison-selection strategy that prioritizes policy-relevant target information
+after nuisance adjustment and uses the Frank–Wolfe algorithm for optimization.
+Theoretically, we establish a sharp conditional local asymptotic minimax lower
+bound on policy risk and construct an estimator that attains it. We further char-
+acterize the finite-sample cost of learning the nuisance representation and show
+that representation error can reverse an oracle design advantage. Finally, we vali-
+date these predictions experimentally and evaluate NAOD on Chatbot Arena data
+across 17 judges, 15 budget configurations, and 15 random cluster-level splits.
+NAOD reduces the mean regret of proxy policy by 29.1% relative to a matched
+target-information design, outperforms existing methods, and improves human-
+preference prediction on held-out data.
+1 INTRODUCTION
+Preference feedback (Christiano et al., 2017) provides a standard way to align large language models
+(LLMs) with human preferences when desired behavior is difficult to specify directly (Ouyang et al.,
+2022; Rafailov et al., 2023). Reward models are trained on pairwise response comparisons and
+then used to guide downstream policy optimization (Stiennon et al., 2020). The resulting policy
+therefore depends not only on how the reward model is trained, but also on which comparisons are
+selected for feedback. When human annotation is costly or limited, active preference learning and
+experimental design make more efficient use of a fixed annotation budget by selecting informative
+comparisons (Muldrew et al., 2024; Mukherjee et al., 2024). Recent methods further incorporate
+reward-model information (Lin et al., 2026) or downstream policy objectives (Feng et al., 2025) into
+their acquisition criteria.
+A complementary approach to reducing annotation cost is to obtain preference feedback from LLM
+judges (Lee et al., 2024). However, their judgments can differ systematically from the preferences of
+the target human population (Zheng et al., 2023). A natural response is to calibrate the judge against
+trusted human data before relying on its feedback (Polo et al., 2025). However, calibration can
+deteriorate under distribution shift (Ovadia et al., 2019; Chan et al., 2020), while active acquisition
+itself changes the comparison distribution by selecting which pairs receive feedback (Farquhar et al.,
+2021). Residual judge biases that cancel under the reference calibration distribution can therefore
+become unbalanced on the acquired distribution. Thus, pair selection determines both how much
+information is collected and which judge errors can influence the learned reward.
+1
+arXiv:2609.38860v1  [cs.LG]  30 Sep 2026
+Before querying NAOD acquisition After selection
+Historical human–judge feedback
+Illustrative example
+Q. What is France’s capital?
+A Paris.
+B Certainly! The capital of France is Paris.
+Human: A Judge: B
+Freeze the design state
+Target features Judge deviation
+X(z) W(z)
+Initial estimates Policy weight
+ ?, ã  ? 
+Trusted human
+information
+Candidate pool
+A B
+Outcomes hidden
+Combine candidate and trusted information
+Candidate pair
+Judge target component
+Judge deviation
+Joint information
+Candidate +
+trusted human
+Target-info
+Raw target information
+Selection ignores coupling
+NAOD
+Account for uncertainty in 
+judge deviation
+???? = ? − ??−??? 
+Effective target information
+Weight by
+policy relevance
+Design weights
+Select B pairs
+Freeze before reveal
+Frank–Wolfe  →  rounding  →  exchanges
+Query the selected judge pairs
+Trusted human
+labels
+Selected judge
+labels
+Combine both sources
+Joint score & information
+Joint one-step estimator
+Update, then project
+Target
+reward
+Gibbs
+policy
+A B A B
+BA
+target direction
+judge-deviation 
+directions
+A B A B A B
+Figure 1: Overview of the NAOD acquisition and estimation pipeline. Historical human–judge
+feedback is used to construct the frozen target and judge-deviation representations. Before cur-
+rent outcomes are observed, NAOD selects comparisons using nuisance-adjusted target information
+weighted by policy relevance. After selection, trusted human and judge feedback are combined in a
+joint estimator to update the target reward and induced policy.
+It is additionally difficult to model these judge deviations during estimation. The human reward and
+judge-specific deviation must now be estimated jointly and distinguished from one another. On some
+selected pairs, changes in the human reward and changes in the judge deviation can have nearly the
+same effect on label probabilities. A design that treats all apparent reward information as target
+information can therefore overstate the precision with which the human target can be estimated.
+For acquisition, what matters is not the raw information about reward parameters, but the infor-
+mation about the human target that remains after judge-specific deviations have been accounted
+for. Even this remaining information is not equally important across reward directions, because
+some reward errors substantially alter downstream policy decisions whereas others have little ef-
+fect on the induced policy. Reward-model accuracy alone therefore need not reflect downstream
+policy performance (Gao et al., 2023; Wen et al., 2025; Frick et al., 2025). We therefore pro-
+pose Nuisance-Adjusted Optimal Design (NAOD), a design strategy that selects comparisons using
+nuisance-adjusted target information weighted by downstream policy relevance. Figure 1 provides
+an overview of the NAOD pipeline from pre-acquisition design to post-selection estimation.
+A sharp conditional local asymptotic minimax lower bound for policy risk is established, together
+with an estimator that attains it. The resulting risk coincides with the nuisance-adjusted, policy-
+weighted objective optimized by NAOD. The same target–nuisance cross-information controls both
+residual exposure and the loss of target information. Further, when the judge-deviation representa-
+tion is learned, a design-dependent risk term appears that can reverse oracle design rankings.
+Empirically, controlled experiments validate the predicted policy-risk behavior and the design-
+ranking reversal. On Chatbot Arena, across 17 judges, 15 budget configurations, and 15 random
+cluster-level splits, NAOD reduces mean proxy policy regret by 29.1% relative to the matched
+Target-info design and improves held-out human-preference prediction. Its gains tend to be larger
+when target–nuisance coupling is stronger, consistent with the mechanism predicted by our theory.
+Our contributions can be summarized as follows:
+• We formulate active preference learning with biased LLM judges as a joint target–nuisance
+design problem and characterize how acquisition exposes judge residuals.
+• We introduce NAOD, establish its sharp local minimax interpretation, and characterize the
+additional risk from learning the judge-deviation representation.
+• We develop a practical comparison-selection algorithm for finite candidate pools, validate
+our theoretical risk predictions in synthetic experiments, and evaluate NAOD on Chatbot
+Arena with held-out human evaluation.
+2
+2 RELATED WORK
+Active preference acquisition and nuisance-aware design. Active preference learning reduces
+feedback cost by selecting informative comparisons. Prior work studies adaptive pairwise compar-
+isons (Maystre & Grossglauser, 2017), preference-based reinforcement learning (Lee et al., 2021),
+query-efficient learning from pairwise preferences (Wu & Sun, 2024), and subset selection for re-
+liable LLM ranking (Liusie et al., 2024). Information-based methods use Fisher information for
+reward modeling (Shen et al., 2025) or D-optimal design with randomized Frank–Wolfe optimiza-
+tion (Thekumparampil et al., 2025), while other work incorporates downstream policy relevance or
+reward uncertainty into acquisition (Hu et al., 2024; Sun et al., 2025b). When observations jointly
+inform target and nuisance parameters, acquisition must also account for nuisance uncertainty (Slo-
+man et al., 2024). Our work combines policy-aware preference acquisition with nuisance-aware
+experimental design under LLM-judge feedback.
+LLM judges and calibration. LLM judges provide scalable evaluation but exhibit systematic bi-
+ases, including position effects (Wang et al., 2024), stylistic preferences (Feuer et al., 2025), and
+broader recurring biases across human and model evaluators (Chen et al., 2024; Ye et al., 2025).
+Related work also studies pairwise feedback from systematically biased evaluators (Tang et al.,
+2025). Existing mitigation approaches characterize limits of debiasing with limited high-quality la-
+bels (Dorner et al., 2025), fine-tune evaluators on debiased data (Park et al., 2024), optimize prompts
+(Zhou et al., 2024), calibrate pairwise prediction distributions (Li et al., 2025), or use human cali-
+bration data to correct judge estimates and allocate calibration samples (Lee et al., 2026). Our focus
+is instead on how judge discrepancies should change which comparisons are acquired for human
+reward estimation.
+3 PROBLEM SETTING
+The Bradley-Terry model of human preferences. Let z = (s, yA, yB ) denote an ordered com-
+parison, where s is a prompt and yA, yB are two candidate responses. Let ϕ(s, y) ∈ Rd be a
+fixed d-dimensional feature map. We model the reward as linear in this feature representation,
+rθ (s, y) = ϕ(s, y)⊤θ, where θ ∈ Rd is the reward parameter. We define the comparison feature
+X(z) = ϕ(s, yA) − ϕ(s, yB ). Let Y ∈ {0, 1} denote the human preference label, with Y = 1
+indicating that yA is preferred to yB . Under the Bradley-Terry model (Bradley & Terry, 1952), the
+preference probability is determined by the reward difference between the two responses,
+pθ (z) = Pθ (Y = 1 | z) = σ(rθ (s, yA) − rθ (s, yB )) = σ
+(
+X(z)⊤θ ) , (1)
+where σ(u) = (1 + e−u)−1 is the sigmoid function. We write θ⋆ for the reward parameter of the
+target human population and p⋆ = pθ⋆ for its preference probability.
+Performance metric. We evaluate the learned reward through the policy it induces. Let µe denote
+the evaluation distribution over prompts. For each prompt s, let A(s) be a finite set of candidate
+responses and let πref (· | s) be a reference policy on A(s) with full support. Given a regularization
+parameter τ > 0, let πθ (· | s) denote the optimizer of the KL-regularized reward objective (Azar
+et al., 2012; Liu et al., 2024). Its closed form is
+πθ (y | s) = πref (y | s) exp(rθ (s, y)/τ )∑
+y′ ∈A(s) πref (y′ | s) exp(rθ (s, y′)/τ ) . (2)
+The corresponding optimal regularized value is
+F (θ) = τ Es∼µe log
+∑
+y∈A(s)
+πref (y | s) exp(rθ (s, y)/τ ) . (3)
+When the target reward parameter is θ⋆, deploying the policy induced by θ incurs the loss
+DF (θ⋆, θ) = F (θ⋆) − F (θ) − ∇F (θ)⊤(θ⋆ − θ) = τ Es∼µe KL(πθ (· | s) ∥ πθ⋆ (· | s)) . (4)
+See Appendix A.1 for derivations. Thus, our performance metric measures error through its effect
+on the induced policy.
+3
+LLM judge and active acquisition. For a fixed LLM judge and annotation protocol, let q(z) ∈
+[0, 1] denote its preference probability for comparison z. Its preferences need not match those of
+the target human population. We define the judge discrepancy on the probability scale as δ(z) =
+q(z) − p⋆(z). Let ν denote a reference distribution over comparisons and let Z ∼ ν. Conventional
+probability calibration with respect to the target human population requires Eν [Y | q(Z)] = q(Z)
+(Guo et al., 2017; Futami & Fujisawa, 2024; Chidambaram & Ge, 2025). Under the target preference
+model in equation 1, this is equivalent to
+Eν [δ(Z) | q(Z)] = 0.
+Thus, under ν, calibration constrains the conditional mean of the judge discrepancy given q(Z).
+However, active acquisition changes the comparison distribution. Let ξ denote the acquired compar-
+ison distribution and assume ξ ≪ ν, so that the density ratio ω(z) = dξ/dν(z) is well defined.
+Acquisition-dependent residual exposure. Probability calibration is defined under the reference
+distribution ν and is not guaranteed to hold under the acquired distribution ξ (Park et al., 2020).
+For reward estimation, the relevant issue is how judge discrepancies align with the reward-feature
+directions. Under the acquired distribution ξ, define the residual contribution to the target score as
+bξ = Eξ [δ(Z)X(Z)], and define bν = Eν [δ(Z)X(Z)] analogously under the reference distribution.
+This residual-feature moment can be viewed as a multiaccuracy-style residual moment over linear
+reward-feature tests (Kim et al., 2019; Kern et al., 2024). A change of measure gives
+bξ = bν + Eν [{ω(Z) − 1}δ(Z)X(Z)] . (5)
+The second term captures how acquisition reweights judge discrepancies across reward-feature di-
+rections. Calibration does not imply bν = 0, and even when bν = 0, acquisition can yield bξ ̸= 0.
+In that case, treating judge feedback as target feedback shifts the population score away from zero
+at θ⋆, potentially moving the fitted reward away from the human target. Appendix B.1 gives the
+corresponding parameter and policy-regret consequences.
+Thus, active acquisition can expose judge discrepancies that are balanced under the reference distri-
+bution. This motivates accounting for judge deviations directly in the acquisition design rather than
+relying on reference calibration alone.
+4 NUISANCE-ADJUSTED OPTIMAL DESIGN
+4.1 JOINT TARGET-NUISANCE MODEL
+We model human and judge preferences jointly. Let W (z) ∈ Rr be a fixed representation of judge
+deviations, where r is its dimension, and let a ∈ Rr be the associated nuisance parameter. We
+model the fixed judge preference probability q(z) introduced in Section 3 using a Bradley–Terry
+model augmented with a structured judge-specific component (Movva et al., 2026),
+qθ,a(z) = σ
+(
+X(z)⊤θ + W (z)⊤a ) . (6)
+Human labels follow the preference model pθ in equation 1, while W (z)⊤a represents the difference
+between judge and human log odds. For the theory in this section, we assume that q(z) = qθ⋆ ,a⋆ (z)
+for some unknown nuisance parameter a⋆. Thus, W (z)⊤a⋆ parameterizes the judge-human discrep-
+ancy on the log-odds scale, while δ(z) measures the corresponding discrepancy on the probability
+scale. Throughout this section, W is treated as fixed. Section 5.1 studies the additional error when
+W is learned from historical human and judge feedback.
+For the approximate-design formulation, we first consider a finite support of L comparison types
+z1, . . . , zL. Write Xi = X(zi) and Wi = W (zi). At type i, we collect ni judge labels, each indi-
+cating a preference for the first response with probability qθ,a(zi). An independent trusted sample
+contains nc human labels, whose preference probabilities are given by pθ . Conditional on the com-
+parison features, all current labels are independent Bernoulli observations. Let n = ∑L i=1 ni be the total number of judge labels. We represent the asymptotic allocation by ξ = (ξ1, . . . , ξL), where
+ni/n → ξi, ξi ≥ 0, and ∑L i=1 ξi = 1. We also assume that nc/n → κ for some κ ∈ [0, ∞). We condition on the historical data used to construct W and select the allocation. These data are
+independent of the current labels.
+4
+4.2 EFFECTIVE TARGET INFORMATION
+Joint estimation must separate target-score variation from nuisance-score variation (Sloman et al.,
+2024; Barker & Kavalieris, 2001). Let k = d + r be the joint parameter dimension. Define γ =
+(θ⊤, a⊤)⊤ ∈ Rk and the corresponding feature vi = (X ⊤ i , W ⊤ i )⊤. Fix a local analysis center γ0 =
+(θ⊤ 0 , a⊤ 0 )⊤, where θ0 and a0 are the target and nuisance components, respectively. The Bernoulli
+variance of the judge label at this center is ti = qθ0 ,a0 (zi){1 − qθ0 ,a0 (zi)}, and one judge label
+contributes Fisher information Ji = tiviv⊤ i . Let Hc denote the limiting Fisher information per
+trusted label at θ0. Let Xc denote a random comparison feature in the trusted sample. Then Hc =
+E[σ′(X ⊤ c θ0)XcX ⊤ c ]. Let Aκ(ξ), Dξ , and Cξ denote the target, nuisance, and cross-information
+blocks, respectively. The joint information normalized by the judge sample size is
+Mκ(ξ) = κ diag(Hc, 0r×r ) +
+L∑
+i=1
+ξiJi =
+(Aκ(ξ) Cξ
+C ⊤ ξ Dξ
+)
+. (7)
+Here, Aκ(ξ) is the target-information block, Dξ is the nuisance-information block, and Cξ is the
+target–nuisance cross-information block. Specifically, Aκ(ξ) = κHc + ∑L i=1 ξitiXiX ⊤ i , Cξ =∑L
+i=1 ξitiXiW ⊤ i , and Dξ = ∑L i=1 ξitiWiW ⊤ i . When Mκ(ξ) is positive definite, the effective
+information for the human reward parameter is
+Ieff,κ(ξ) = Aκ(ξ) − Cξ D−1 ξ C ⊤ ξ . (8)
+Estimating the nuisance parameter reduces the information available for θ from Aκ(ξ) to the Schur
+complement Ieff,κ(ξ), with information loss Cξ D−1 ξ C ⊤ ξ (Fewster & Jupp, 2013). The inverse of
+Ieff,κ(ξ) is the target block of Mκ(ξ)−1.
+The cross-information also connects this adjustment to the residual exposure in equation 5. Holding
+the human parameter at θ0, define bξ (a) = ∑L i=1 ξi{qθ0 ,a(zi) − pθ0 (zi)}Xi. Let Cξ (a) denote the cross-information evaluated at (θ0, a), so that Cξ (a0) = Cξ . Differentiation gives the exact Jacobian
+identity
+∂bξ (a)
+∂a⊤ = Cξ (a). (9)
+The same cross-information governs the sensitivity of the exposed target score and the information
+loss from nuisance estimation. See Appendices A.2 and A.3 for the statistical foundations of the
+joint and effective information, and Appendices B.1 and B.3 for the residual-exposure and target–
+nuisance coupling results.
+4.3 POLICY-WEIGHTED DESIGN AND MINIMAX RISK
+Effective information describes how precisely the human reward can be estimated after nuisance
+adjustment. The policy regret in equation 4 determines which estimation errors matter. Define the
+policy curvature at θ0 by
+G0 = ∇2F (θ0) = 1 τ Es∼µe Covy∼πθ0 (·|s)[ϕ(s, y)].
+For h ∈ Rd, the local regret satisfies DF (θ0, θ0 + h) = 1 2 h⊤G0h + o(∥h∥2) as h → 0. Thus, G0
+weights reward-parameter directions by their effect on the induced policy. For a reward estimator
+ˆθn, we measure policy risk by E[DF (θ⋆, ˆθn)]. Let Ge = diag(G0, 0r×r ), and let tr denote the
+matrix trace. Combining policy curvature with effective target information gives
+Φκ(ξ) = 1 2 tr ( G0Ieff,κ(ξ)−1) = 1 2 tr ( GeMκ(ξ)−1) . (10)
+This is a weighted optimal design criterion for the target parameter (Pukelsheim, 2006). Let Ξ be a
+nonempty compact convex set of allocations on the L comparison types, and assume that Mκ(ξ) is
+uniformly positive definite over Ξ. We define nuisance-adjusted optimal design (NAOD) by
+ξ⋆ ∈ arg min
+ξ∈Ξ
+Φκ(ξ).
+Since Mκ(ξ) is affine in ξ, the objective is convex. To state its local minimax characterization, let
+η = (h⊤, υ⊤)⊤, where υ ∈ Rr , and define γn,η = γ0 + η/√n, with target component θn,h =
+θ0 + h/√n. Write Eη for expectation under this local model, conditional on the historical data.
+5
+Theorem 4.1 (Conditional local policy risk). Fix ξ and condition on the historical data. Under the
+regularity conditions in Appendix A.1, suppose Mκ(ξ) ≻ 0. If G0 ≻ 0, then
+lim
+R→∞
+lim inf
+n→∞
+inf
+Tn
+sup
+∥η∥≤R
+n Eη DF (θn,h, Tn) ≥ Φκ(ξ), (11)
+where Tn ranges over reward estimators based on the current observations. Under the additional
+trusted-sample and initialization conditions in Appendix B.2, with κ > 0, the projected one-step
+estimator defined there attains this bound uniformly on every fixed local ball.
+Thus, for the projected one-step estimator, Eη DF (θn,h, ˆθn) = Φκ(ξ)/n + o(n−1) uniformly over
+every fixed local ball. The case G0 ⪰ 0 is handled by removing policy-null directions.
+A matched Target-info design replaces Ieff,κ(ξ) by Aκ(ξ) in equation 10 while retaining the same
+final joint estimator. The two criteria can select different designs, and Proposition B.1 shows that
+Target-info can incur strictly larger leading policy risk.
+4.4 FINITE-POOL COMPARISON SELECTION
+We now translate the approximate design into the selection of B distinct comparisons from a finite
+pool of N candidates. Let xi ∈ [0, 1] be the relaxed inclusion weight of candidate i, and write
+x = (x1, . . . , xN ). Before querying the pool, we evaluate the information atoms and policy weight
+at a center fitted from historical feedback, yielding ˆJi and ˆGe. Let ˆIc denote the corresponding
+total trusted information, embedded in the joint parameter space. The fitted information under x is
+ˆI(x) = ˆIc + ∑N i=1 xi ˆJi.
+Let C partition the candidate indices into groups from which at most one comparison may be se-
+lected. Without group restrictions, each candidate forms its own group. Let S0 be a fixed feasible
+seed, possibly empty, used when needed to ensure positive definite fitted information. Its compar-
+isons count toward the budget B. The relaxed feasible set is
+XB =
+{
+x ∈ [0, 1]N
+⏐⏐⏐⏐⏐ N∑ i=1 xi = B, xi = 1 for i ∈ S0, ∑ i∈c xi ≤ 1 for c ∈ C } .
+We solve
+min
+x∈XB
+fB (x), fB (x) = 1 2 tr [ ˆGe ˆI(x)−1 ] . (12)
+For ξi = xi/B and κ = nc/B, this is the fitted finite-pool counterpart of Φκ(ξ)/B, preserving the
+total-information scaling of policy risk.
+We solve the convex relaxation using the Frank–Wolfe algorithm (Jaggi, 2013), followed by feasible
+largest-weight rounding and improving exchanges. Algorithm 1 in Appendix C.1 gives the complete
+acquisition procedure, and the same appendix provides a computable optimization certificate for the
+returned subset.
+Because rounding need not preserve the relaxed allocation proportions, the statistical guarantee
+is stated in terms of the information of the selected comparisons themselves. For an asymptotic
+sequence of selected sets SB containing B distinct comparisons selected before their outcomes are
+observed, let JBi denote the true information of candidate i at γ0, and let I exp c,B denote the total
+expected trusted information. Define the normalized information of the selected set by MB =
+B−1
+(
+I exp c,B + ∑ i∈SB JBi ) . Let ˆθB be the target component of the projected one-step estimator
+based on the trusted sample and the selected judge labels.
+Theorem 4.2 (Policy risk for distinct comparisons). Condition on the historical data, candidate
+features, and selected set. Under the distinct-comparison regularity conditions in Appendix C.2,
+suppose MB is uniformly positive definite. Under the local model γ0 + η/
+√
+B,
+B Eη DF
+(
+θ0 + h√ B , ˆθB
+)
+− 1 2 tr(GeM −1 B ) −→ 0 (13)
+uniformly over bounded local parameters. If MB converges to a positive definite limit, the corre-
+sponding conditional local minimax lower bound also holds.
+6
+The theorem evaluates the information of the realized subset and therefore retains the effect of round-
+ing. Appendix C.2 gives the proof, while Appendix C.3 gives the plug-in analysis and computational
+details.
+5 LEARNING THE JUDGE-DEVIATION REPRESENTATION
+In this section, we study the additional error introduced when the judge-deviation representation is
+learned from historical feedback. This error contributes a design-dependent term to policy risk and
+can reverse the ordering of acquisition rules.
+5.1 FINITE-SAMPLE REPRESENTATION COST
+We use the same finite support z1, . . . , zL and evaluate policy risk at the human target θ0 = θ⋆. Let
+m denote the number of independent historical units used to learn the judge-deviation representation.
+Write ˆWm ∈ RL×r for the learned representation, with row i given by ˆW ⊤ m,i. Let a0m ∈ Rr be
+the nuisance component of the local center γ0m = (θ⊤ 0 , a⊤ 0m)⊤. The nuisance parameter a is re-
+estimated from the current data. Write logit(u) = log{u/(1 − u)} for u ∈ (0, 1), and define the
+remaining logit error em = (em,1, . . . , em,L)⊤ by
+em,i = logit q(zi) − X ⊤ i θ0 − ˆW ⊤ m,ia0m, i = 1, . . . , L. (14)
+Let ξm,i = ni/n denote the judge allocation proportion for type i. Define vm,i = (X ⊤ i , ˆW ⊤ m,i)⊤
+and tm,i = σ′(v⊤ m,iγ0m). Let Mm denote the normalized joint information at γ0m, formed as in
+equation 7 from the learned representation, the actual judge allocation, and the expected trusted
+information. Set Φm = 1 2 tr(GeM −1 m ), and let Pθ = [Id 0d×r ] select the target coordinates. For
+e = (e1, . . . , eL)⊤ ∈ RL, define
+Bme = Pθ M −1 m
+L∑
+i=1
+ξm,itm,ivm,iei, Rm = B⊤ mG0Bm. (15)
+The first-order effect of em on the target parameter is Bmem. Let ˆθn,m be the target component of
+the projected one-step estimator based on the learned representation and the current observations.
+Expectations below are over both the historical and current data.
+Theorem 5.1 (Policy risk with a learned representation). Under the regularity conditions in Ap-
+pendix D.2, suppose nc/n → κ > 0 and the smallest eigenvalue of Mm is bounded away from
+zero. Let m, n → ∞ with n/m → λP ∈ [0, ∞). Suppose (Φm, Rm) → (Φ0, R0) in probability
+for deterministic limits, and √m em converges in distribution to a random vector ZP with mean bP
+and covariance ΣP . Then
+E
+[
+DF (θ0, ˆθn,m)
+]
+= Φ0
+n + CP m + o(n−1 + m−1), CP = 1 2 { tr(R0ΣP ) + b⊤ P R0bP } . (16)
+The first term is the oracle sampling risk and the second is the representation-learning cost, which
+depends on the direction of the representation error through R0 and includes both covariance and
+bias contributions. Proofs and additional representation-learning results are given in Appendix D.
+5.2 DESIGN RANKING REVERSALS
+The representation-cost term in equation 16 can reverse the ordering induced by the oracle sampling
+risk. We compare NAOD with the matched Target-info design under the same learned representation,
+label budgets, and final estimator. Let LN(n, m) and LT(n, m) denote their expected policy risks.
+Write ΦN, ΦT for their limiting oracle risk constants and CP,N, CP,T for their representation-cost
+coefficients. Applying Theorem 5.1 to the two designs gives
+n{LN(n, m) − LT(n, m)} −→ ΦN − ΦT + λP (CP,N − CP,T). (17)
+If ΦN < ΦT, the leading-order ordering reverses whenever λP (CP,N − CP,T) > ΦT − ΦN. Thus,
+NAOD can have lower oracle sampling risk while being more sensitive to representation error.
+7
+When n/m → 0, the representation-cost term vanishes and the oracle ordering is recovered. When
+n/m → λP > 0, it can contribute at leading order. Thus, NAOD optimizes the fitted design criterion
+rather than the full two-stage risk.
+6 EXPERIMENTS
+6.1 SYNTHETIC EXPERIMENTS
+Effective information predicts policy risk. We first consider a scalar three-type Bernoulli con-
+struction with a constant nuisance component and equal trusted and judge sample sizes, nc = n.
+NAOD, Target-info, and Random use the same correctly specified joint model and projected one-step
+estimator and differ only in the acquisition design. Each setting is evaluated over 6,000 independent
+replications. Across n ∈ {240, 960, 3840, 15360}, the empirical scaled risks in Figure 2(a) closely
+track their corresponding theoretical information constants, supporting the effective-information
+characterization of leading policy risk.
+240 960 3,840 15,360
+Judge labels n
+0.4
+0.6
+0.8
+1.0
+1.2
+Scaled policy risk nDF
+(a) Effective information.
+NAOD
+Target-info
+Random
+Theory Φκ(ξ)
+1/4 1 4
+Historical-to-current ratio m/n
+1.0
+1.2
+1.4
+1.6
+1.8
+2.0
+Scaled policy risk nDF
+(b) Representation cost.
+Φ0 + (n/m)CP
+n = 960
+n = 3, 840
+n = 15, 360
+1/4 1/2 1 2
+Historical-to-current ratio m/n
+−0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+NAOD − Target-info
+scaled policy risk
+(c) Ranking reversal.
+Positive favors Target-info
+Figure 2: Controlled tests of the theoretical predictions. Dashed references in panels (a) and (b)
+denote the corresponding theoretical predictions. Panel (c) reports the NAOD-minus-Target-info
+scaled-risk difference.
+Learning the representation adds the predicted risk term. We next use a scalar two-type
+Bernoulli construction with nc = n, in which the first-order cost of learning the judge-deviation
+representation is explicit. For this construction, Φ0 = 50/49 and CP = 25/98. Figure 2(b) tests the
+risk expansion in equation 16 across n ∈ {960, 3840, 15360} and m/n ∈ {1/4, 1, 4}. The empirical
+scaled risks closely follow the theoretical prediction Φ0 + (n/m)CP , with the largest finite-sample
+deviation occurring at the smallest representation-learning sample size.
+Representation error can reverse design rankings. We then learn the representation in the three-
+type experiment and compare NAOD with Target-info under otherwise identical conditions, with
+n = nc = 960. Figure 2(c) shows the paired NAOD-minus-Target-info scaled-risk difference as
+m/n varies. With limited historical data, the difference is positive and Target-info has lower risk. As
+the historical sample grows, the gap shrinks, becomes indistinguishable from zero around m/n = 1,
+and turns negative by m/n = 2, where NAOD has lower risk. This confirms the design-ranking
+reversal mechanism in Section 5.2. Full constructions, finite-sample diagnostics, and additional
+analyses are reported in Appendices E.2 and E.3.
+6.2 CHATBOT ARENA EVALUATION
+Experimental setup. We evaluate finite-pool acquisition on a frozen Chatbot Arena LLM-judge
+archive (Chiang et al., 2024) with 49,635 usable comparisons in 42,875 connected text clus-
+ters and 17 judges. Current budgets are H ∈ {32, 64, 128, 256, 512} human labels and B ∈
+{256, 512, 1024} judge records, yielding 15 budget combinations. Each combination is evaluated
+over 15 cluster-level splits. Within each split, representation learning, acquisition, and evaluation
+use disjoint clusters. At most one comparison is selected from each candidate cluster.
+All acquisition methods differ only in the acquisition rule. Frozen Qwen3 embeddings (Zhang
+et al., 2025) are used to construct judge-specific two-dimensional target and nuisance representa-
+tions, with the full procedure given in Appendix F.1. Representation learning uses 8,575 shared up-
+stream human–judge comparisons, and initialization uses 128 historical comparisons. These shared
+8
+resources are fixed across acquisition rules and are not counted in the current (H, B) budgets. We
+compare NAOD against five acquisition baselines, Random, Entropy, D-opt, PA D-opt (Shen et al.,
+2025), and Target-info. Initial and Human-only serve as reference baselines from the common ini-
+tialization. Judge feedback uses the archived A/B/tie probabilities (Sun et al., 2025a) through the
+soft target pA + 1 2 pT , where pA and pT are the archived probabilities of an A win and a tie, re- spectively. For these bounded soft targets, Appendix A.4 gives the corresponding sandwich-risk
+characterization. Under mean correctness, Theorem A.4 shows that the population curvature crite-
+rion underlying NAOD equals the worst-case leading sandwich policy-risk coefficient over bounded
+soft-feedback laws with the same conditional means.
+Evaluation. The primary endpoint is proxy policy regret relative to a human-preference reference
+fitted only from upstream data. We additionally report held-out human cross-entropy and tie-aware
+human choice accuracy. Test losses are first averaged within connected clusters and then equally
+across clusters. Within each split, judges and budget combinations are macro-averaged. Paired
+uncertainty is reported using two-sided 95% t-intervals across the 15 split-level differences.
+Results. NAOD achieves the lowest mean proxy policy regret and human cross-entropy in Table 1,
+together with the highest mean human choice accuracy. Relative to the matched Target-info design,
+NAOD reduces mean proxy policy regret by 29.11%, with 14 of 15 split averages favoring NAOD.
+Relative to D-opt, the reduction is 18.87%, with 12 of 15 split averages favoring NAOD.
+Table 1: Overall Chatbot Arena results. Means over 17 judges, 15 budget regimes, and 15 random
+cluster-level splits. Regret is reported in 10−3 units, CE in nats per pair, and accuracy in percent.
+The last two columns report NAOD’s relative regret reduction and paired split wins against each
+row. Bold denotes the best mean.
+Method Proxy regret ↓ Human CE ↓ Acc. ↑ Drop (%) Wins
+Initial 8.86 0.6752 57.82 77.53 13/15
+Human-only 18.25 0.6829 56.84 89.09 15/15
+Random 4.88 0.6727 58.22 59.18 15/15
+Entropy 13.42 0.6784 57.10 85.17 15/15
+D-opt 2.45 0.6703 58.19 18.87 12/15
+PA D-opt 2.46 0.6703 58.19 18.93 12/15
+Target-info 2.81 0.6705 58.21 29.11 14/15
+NAOD 1.99 0.6699 58.27 — —
+Budget dependence. NAOD reduces mean proxy policy regret relative to Target-info in all 15
+budget settings. At a fixed human budget H, the relative advantage consistently narrows as the
+judge budget B increases. Moreover, settings with the same ratio H/B can exhibit substantially
+different gains, showing that absolute budget size matters in addition to the human-to-judge budget
+ratio. The complete 5 × 3 budget grid is reported in Figure 4 in Appendix F.3.
+Target–nuisance coupling. The acquisition gain varies across judges and tends to be larger when
+Target-info induces stronger target–nuisance coupling. This pattern is consistent with the theoretical
+prediction that nuisance-aware acquisition is most valuable when target and nuisance information are
+strongly coupled. The corresponding judge-level analysis is reported in Figure 5 in Appendix F.3.
+7 CONCLUSION
+We studied active preference learning with LLM-judge feedback that may systematically deviate
+from target human preferences. NAOD prioritizes policy-relevant target information after nuisance
+adjustment. The design criterion has a sharp local minimax characterization, while controlled ex-
+periments validate the predicted risk behavior and Arena results show that gains tend to be larger
+under stronger target–nuisance coupling. Representation error can nevertheless change the preferred
+acquisition design, motivating future work on jointly learning judge-deviation representations and
+selecting comparisons.
+9
+AI USE STATEMENT
+Generative AI tools were used to assist with language polishing and to check the algebraic con-
+sistency of author-derived mathematical derivations. All AI-assisted suggestions and checks were
+reviewed and independently verified by the authors. The authors take full responsibility for the final
+content of the paper.
+ETHICS STATEMENT
+This work uses archived Chatbot Arena preference data and collects no new human-subject data. The
+available preference feedback and LLM-judge outputs may reflect population- and model-specific
+biases and may not be universally representative. Preference models and acquisition strategies based
+on such feedback should therefore be evaluated with respect to the intended target population and
+deployment setting.
+REPRODUCIBILITY STATEMENT
+We provide the code required to reproduce the reported experimental results in the supplementary
+material. The main text and appendices provide the statistical model, acquisition and estimation
+procedures, optimization details, and experimental protocols required for reproduction, together
+with the assumptions and proofs underlying the theoretical results.
+REFERENCES
+Mohammad Gheshlaghi Azar, Vicenc¸ G´omez, and Hilbert J. Kappen. Dynamic policy programming.
+Journal of Machine Learning Research, 13(103):3207–3245, 2012.
+Richard J. Barker and Laimonis Kavalieris. Efficiency gain from auxiliary data requiring additional
+nuisance parameters. Biometrics, 57(2):563–566, 2001.
+Ralph Allan Bradley and Milton E. Terry. Rank analysis of incomplete block designs: I. the method
+of paired comparisons. Biometrika, 39(3-4):324–345, 1952.
+Alex Chan, Ahmed Alaa, Zhaozhi Qian, and Mihaela Van Der Schaar. Unlabelled data improves
+Bayesian uncertainty calibration under covariate shift. In Proceedings of the 37th International
+Conference on Machine Learning, volume 119 of Proceedings of Machine Learning Research,
+pp. 1392–1402. PMLR, 2020.
+Guiming Hardy Chen, Shunian Chen, Ziche Liu, Feng Jiang, and Benyou Wang. Humans or LLMs
+as the judge? a study on judgement bias. In Proceedings of the 2024 Conference on Empir-
+ical Methods in Natural Language Processing, pp. 8301–8327. Association for Computational
+Linguistics, 2024.
+Wei-Lin Chiang, Lianmin Zheng, Ying Sheng, Anastasios Nikolas Angelopoulos, Tianle Li,
+Dacheng Li, Banghua Zhu, Hao Zhang, Michael Jordan, Joseph E. Gonzalez, and Ion Stoica.
+Chatbot Arena: An open platform for evaluating LLMs by human preference. In Proceedings of
+the 41st International Conference on Machine Learning, volume 235 of Proceedings of Machine
+Learning Research, pp. 8359–8388. PMLR, 2024.
+Muthu Chidambaram and Rong Ge. Reassessing how to compare and improve the calibration of
+machine learning models. In International Conference on Learning Representations, 2025.
+Paul F. Christiano, Jan Leike, Tom B. Brown, Miljan Martic, Shane Legg, and Dario Amodei. Deep
+reinforcement learning from human preferences. In Advances in Neural Information Processing
+Systems, volume 30, pp. 4299–4307, 2017.
+Florian E. Dorner, Vivian Y. Nastl, and Moritz Hardt. Limits to scalable evaluation at the frontier:
+LLM as judge won’t beat twice the data. In International Conference on Learning Representa-
+tions, 2025.
+Sebastian Farquhar, Yarin Gal, and Tom Rainforth. On statistical bias in active learning: How and
+when to fix it. In International Conference on Learning Representations, 2021.
+10
+Yunzhen Feng, Ariel Kwiatkowski, Kunhao Zheng, Julia Kempe, and Yaqi Duan. PILAF: Optimal
+human preference sampling for reward modeling. In Proceedings of the 42nd International Con-
+ference on Machine Learning, volume 267 of Proceedings of Machine Learning Research, pp.
+16744–16776. PMLR, 2025.
+Benjamin Feuer, Micah Goldblum, Teresa Datta, Sanjana Nambiar, Raz Besaleli, Samuel Dooley,
+Max Cembalest, and John P. Dickerson. Style outweighs substance: Failure modes of LLM judges
+in alignment benchmarking. In International Conference on Learning Representations, 2025.
+R. M. Fewster and P. E. Jupp. Information on parameters of interest decreases under transformations.
+Journal of Multivariate Analysis, 120:34–39, 2013.
+Evan Frick, Tianle Li, Connor Chen, Wei-Lin Chiang, Anastasios N. Angelopoulos, Jiantao Jiao,
+Banghua Zhu, Joseph E. Gonzalez, and Ion Stoica. How to evaluate reward models for RLHF. In
+International Conference on Learning Representations, 2025.
+Futoshi Futami and Masahiro Fujisawa. Information-theoretic generalization analysis for expected
+calibration error. In Advances in Neural Information Processing Systems, volume 37, pp. 84246–
+84297, 2024.
+Leo Gao, John Schulman, and Jacob Hilton. Scaling laws for reward model overoptimization. In
+Proceedings of the 40th International Conference on Machine Learning, volume 202 of Proceed-
+ings of Machine Learning Research, pp. 10835–10866. PMLR, 2023.
+Chuan Guo, Geoff Pleiss, Yu Sun, and Kilian Q. Weinberger. On calibration of modern neural
+networks. In Proceedings of the 34th International Conference on Machine Learning, volume 70
+of Proceedings of Machine Learning Research, pp. 1321–1330. PMLR, 2017.
+Xiao Hu, Jianxiong Li, Xianyuan Zhan, Qing-Shan Jia, and Ya-Qin Zhang. Query-policy mis-
+alignment in preference-based reinforcement learning. In International Conference on Learning
+Representations, 2024.
+Martin Jaggi. Revisiting Frank-Wolfe: Projection-free sparse convex optimization. In Proceedings
+of the 30th International Conference on Machine Learning, volume 28 of Proceedings of Machine
+Learning Research, pp. 427–435. PMLR, 2013.
+Christoph Kern, Michael P. Kim, and Angela Zhou. Multi-accurate CATE is robust to unknown
+covariate shifts. Transactions on Machine Learning Research, 2024.
+Michael P. Kim, Amirata Ghorbani, and James Zou. Multiaccuracy: Black-box post-processing for
+fairness in classification. In Proceedings of the 2019 AAAI/ACM Conference on AI, Ethics, and
+Society, pp. 247–254. ACM, 2019.
+Chungpa Lee, Thomas Zeng, Jongwon Jeong, Jy-yong Sohn, and Kangwook Lee. How to cor-
+rectly report LLM-as-a-judge evaluations. In Proceedings of the 43rd International Conference
+on Machine Learning, volume 306 of Proceedings of Machine Learning Research. PMLR, 2026.
+Harrison Lee, Samrat Phatale, Hassan Mansoor, Thomas Mesnard, Johan Ferret, Kellie Ren Lu,
+Colton Bishop, Ethan Hall, Victor Carbune, Abhinav Rastogi, and Sushant Prakash. RLAIF vs.
+RLHF: Scaling reinforcement learning from human feedback with AI feedback. In Proceedings of
+the 41st International Conference on Machine Learning, volume 235 of Proceedings of Machine
+Learning Research, pp. 26874–26901. PMLR, 2024.
+Kimin Lee, Laura M. Smith, and Pieter Abbeel. PEBBLE: Feedback-efficient interactive reinforce-
+ment learning via relabeling experience and unsupervised pre-training. In Proceedings of the 38th
+International Conference on Machine Learning, volume 139 of Proceedings of Machine Learning
+Research, pp. 6152–6163. PMLR, 2021.
+Haitao Li, Junjie Chen, Qingyao Ai, Zhumin Chu, Yujia Zhou, Qian Dong, and Yiqun Liu. Cal-
+ibraEval: Calibrating prediction distribution to mitigate selection bias in LLMs-as-judges. In
+Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Vol-
+ume 1: Long Papers), pp. 16537–16552. Association for Computational Linguistics, 2025.
+11
+Xiaoqiang Lin, Arun Verma, Zhongxiang Dai, Daniela Rus, See-Kiong Ng, and Bryan Kian Hsiang
+Low. ActiveDPO: Active direct preference optimization for sample-efficient alignment. In Inter-
+national Conference on Learning Representations, 2026.
+Zhihan Liu, Miao Lu, Shenao Zhang, Boyi Liu, Hongyi Guo, Yingxiang Yang, Jose Blanchet, and
+Zhaoran Wang. Provably mitigating overoptimization in RLHF: Your SFT loss is implicitly an
+adversarial regularizer. In Advances in Neural Information Processing Systems, volume 37, pp.
+138663–138697, 2024.
+Adian Liusie, Vatsal Raina, Yassir Fathullah, and Mark Gales. Efficient LLM comparative assess-
+ment: A product of experts framework for pairwise comparisons. In Proceedings of the 2024
+Conference on Empirical Methods in Natural Language Processing, pp. 6835–6855. Association
+for Computational Linguistics, 2024.
+Lucas Maystre and Matthias Grossglauser. Just sort it! A simple and effective approach to active
+preference learning. In Proceedings of the 34th International Conference on Machine Learning,
+volume 70 of Proceedings of Machine Learning Research, pp. 2344–2353. PMLR, 2017.
+Rajiv Movva, Smitha Milli, Sewon Min, and Emma Pierson. What’s in my human feedback? learn-
+ing interpretable descriptions of preference data. In International Conference on Learning Rep-
+resentations, 2026.
+Subhojyoti Mukherjee, Anusha Lalitha, Kousha Kalantari, Aniket Deshmukh, Ge Liu, Yifei Ma,
+and Branislav Kveton. Optimal design for human preference elicitation. In Advances in Neural
+Information Processing Systems, volume 37, pp. 90132–90159, 2024.
+William Muldrew, Peter Hayes, Mingtian Zhang, and David Barber. Active preference learning
+for large language models. In Proceedings of the 41st International Conference on Machine
+Learning, volume 235 of Proceedings of Machine Learning Research, pp. 36577–36590. PMLR,
+2024.
+Long Ouyang, Jeffrey Wu, Xu Jiang, Diogo Almeida, Carroll L. Wainwright, Pamela Mishkin,
+Chong Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, John Schulman, Jacob Hilton, Fraser
+Kelton, Luke Miller, Maddie Simens, Amanda Askell, Peter Welinder, Paul F. Christiano, Jan
+Leike, and Ryan Lowe. Training language models to follow instructions with human feedback.
+In Advances in Neural Information Processing Systems, volume 35, pp. 27730–27744, 2022.
+Yaniv Ovadia, Emily Fertig, Jie Ren, Zachary Nado, D. Sculley, Sebastian Nowozin, Joshua V.
+Dillon, Balaji Lakshminarayanan, and Jasper Snoek. Can you trust your model’s uncertainty?
+evaluating predictive uncertainty under dataset shift. In Advances in Neural Information Process-
+ing Systems, volume 32, pp. 13991–14002, 2019.
+Junsoo Park, Seungyeon Jwa, Ren Meiying, Daeyoung Kim, and Sanghyuk Choi. OffsetBias: Lever-
+aging debiased data for tuning evaluators. In Findings of the Association for Computational Lin-
+guistics: EMNLP 2024, pp. 1043–1067. Association for Computational Linguistics, 2024.
+Sangdon Park, Osbert Bastani, James Weimer, and Insup Lee. Calibrated prediction with covariate
+shift via unsupervised domain adaptation. In Proceedings of the Twenty Third International Con-
+ference on Artificial Intelligence and Statistics, volume 108 of Proceedings of Machine Learning
+Research, pp. 3219–3229. PMLR, 2020.
+Felipe Maia Polo, Xinhe Wang, Mikhail Yurochkin, Gongjun Xu, Moulinath Banerjee, and Yuekai
+Sun. Bridging human and LLM judgments: Understanding and narrowing the gap. In Advances
+in Neural Information Processing Systems, volume 38, pp. 16857–16908, 2025.
+Friedrich Pukelsheim. Optimal Design of Experiments. Society for Industrial and Applied Mathe-
+matics, 2006.
+Rafael Rafailov, Archit Sharma, Eric Mitchell, Christopher D. Manning, Stefano Ermon, and
+Chelsea Finn. Direct preference optimization: Your language model is secretly a reward model.
+In Advances in Neural Information Processing Systems, volume 36, pp. 53728–53741, 2023.
+12
+Yunyi Shen, Hao Sun, and Jean-Francois Ton. Active reward modeling: Adaptive preference label-
+ing for large language model alignment. In Proceedings of the 42nd International Conference on
+Machine Learning, volume 267 of Proceedings of Machine Learning Research, pp. 54410–54430.
+PMLR, 2025.
+Sabina J. Sloman, Ayush Bharti, Julien Martinelli, and Samuel Kaski. Bayesian active learning in
+the presence of nuisance parameters. In Proceedings of the Fortieth Conference on Uncertainty
+in Artificial Intelligence, volume 244 of Proceedings of Machine Learning Research, pp. 3245–
+3263. PMLR, 2024.
+Nisan Stiennon, Long Ouyang, Jeffrey Wu, Daniel M. Ziegler, Ryan Lowe, Chelsea Voss, Alec
+Radford, Dario Amodei, and Paul F. Christiano. Learning to summarize with human feedback. In
+Advances in Neural Information Processing Systems, volume 33, pp. 3008–3021, 2020.
+Guangzhi Sun, Anmol Kagrecha, Potsawee Manakul, Phil Woodland, and Mark Gales. SkillAggre-
+gation: Reference-free LLM-dependent aggregation. In Proceedings of the 63rd Annual Meeting
+of the Association for Computational Linguistics (Volume 1: Long Papers), pp. 15532–15548.
+Association for Computational Linguistics, 2025a.
+Zexu Sun, Yiju Guo, Yankai Lin, Xu Chen, Qi Qi, Xing Tang, Xiuqiang He, and Ji-Rong Wen.
+Uncertainty and influence aware reward model refinement for reinforcement learning from human
+feedback. In International Conference on Learning Representations, 2025b.
+Ming Tang, Yuxuan Zhou, and Chao Huang. Tackling biased evaluators in dueling bandits. In
+Advances in Neural Information Processing Systems, volume 38, pp. 83569–83602, 2025.
+Kiran Koshy Thekumparampil, Gaurush Hiranandani, Kousha Kalantari, Shoham Sabach, and
+Branislav Kveton. Comparing few to rank many: Active human preference learning using ran-
+domized Frank-Wolfe method. In Proceedings of the 42nd International Conference on Machine
+Learning, volume 267 of Proceedings of Machine Learning Research, pp. 59355–59376. PMLR,
+2025.
+Peiyi Wang, Lei Li, Liang Chen, Zefan Cai, Dawei Zhu, Binghuai Lin, Yunbo Cao, Lingpeng Kong,
+Qi Liu, Tianyu Liu, and Zhifang Sui. Large language models are not fair evaluators. In Pro-
+ceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume
+1: Long Papers), pp. 9440–9450. Association for Computational Linguistics, 2024.
+Xueru Wen, Jie Lou, Yaojie Lu, Hongyu Lin, Xing Yu, Xinyu Lu, Ben He, Xianpei Han, Debing
+Zhang, and Le Sun. Rethinking reward model evaluation: Are we barking up the wrong tree? In
+International Conference on Learning Representations, 2025.
+Runzhe Wu and Wen Sun. Making RL with preference-based feedback efficient via randomization.
+In International Conference on Learning Representations, 2024.
+Jiayi Ye, Yanbo Wang, Yue Huang, Dongping Chen, Qihui Zhang, Nuno Moniz, Tian Gao, Werner
+Geyer, Chao Huang, Pin-Yu Chen, Nitesh V. Chawla, and Xiangliang Zhang. Justice or prejudice?
+quantifying biases in LLM-as-a-judge. In International Conference on Learning Representations,
+2025.
+Yanzhao Zhang, Mingxin Li, Dingkun Long, Xin Zhang, Huan Lin, Baosong Yang, Pengjun Xie,
+An Yang, Dayiheng Liu, Junyang Lin, Fei Huang, and Jingren Zhou. Qwen3 embedding: Advanc-
+ing text embedding and reranking through foundation models. arXiv preprint arXiv:2506.05176,
+2025.
+Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao Zhuang,
+Zi Lin, Zhuohan Li, Dacheng Li, Eric P. Xing, Hao Zhang, Joseph E. Gonzalez, and Ion Stoica.
+Judging LLM-as-a-judge with MT-Bench and Chatbot Arena. In Advances in Neural Information
+Processing Systems, volume 36, pp. 46595–46623, 2023.
+Han Zhou, Xingchen Wan, Yinhong Liu, Nigel Collier, Ivan Vuli´c, and Anna Korhonen. Fairer
+preferences elicit improved human-aligned large language model judgments. In Proceedings of
+the 2024 Conference on Empirical Methods in Natural Language Processing, pp. 1241–1252.
+Association for Computational Linguistics, 2024.
+13
+APPENDIX
+A TECHNICAL FOUNDATIONS
+This appendix collects the common statistical and policy-loss facts used throughout the analysis.
+We specify the conditional experiment and policy loss, establish the local likelihood expansion,
+characterize efficient target information and policy-null directions, and finally separate likelihood
+curvature from score covariance for soft feedback.
+A.1 NOTATION, REGULARITY, AND POLICY LOSS
+Conditioning and notation. Let FP denote the historical information available before the current
+outcomes are observed, including the frozen nuisance representation, comparison features, alloca-
+tion, and numerical settings. Unless explicitly stated otherwise, probabilities and expectations in the
+fixed-representation theory are conditional on FP . Write γ = (θ⊤, a⊤)⊤ ∈ Rk, with k = d + r,
+and let Pθ = [Id 0] select the target coordinates. A judge observation of comparison type i has
+augmented feature vi = (X ⊤ i , W ⊤ i )⊤, while a trusted observation with feature Xcj has padded
+feature vcj = (X ⊤ cj , 0⊤)⊤. There are ni judge observations of type i, n = ∑L i=1 ni judge obser-
+vations in total, and nc trusted observations. For bounded η = (h⊤, υ⊤)⊤, the local parameter is
+γn,η = γ0 + η/√n, with target component θn,h = θ0 + h/√n.
+Regularity. For the fixed-support theory, L, d, r are fixed and all feature vectors are uniformly
+bounded. Conditional on their features, current judge and trusted outcomes are mutually inde-
+pendent Bernoulli variables under the joint model in equation 6. A compact convex product set
+K = Kθ × Ka contains γ0 in its interior, with a bounded open neighborhood available for derivative
+expansions. The proportions satisfy ni/n → ξi and nc/n → κ < ∞. Uniformly over bounded
+root-n neighborhoods, the normalized expected information converges to the positive-definite ma-
+trix Mκ(ξ) in equation 7. Trusted covariates may be bounded deterministic arrays with the stated
+information limit or independent bounded random covariates independent of the judge block. The
+policy value F is twice continuously differentiable near the target region, with bounded uniformly
+continuous Hessian. For the Gibbs policy considered here, boundedness follows directly from the
+covariance representation below, while uniform continuity follows on the compact target neighbor-
+hood. Bounded features and the compact parameter region also imply a common interior probability
+bound q(1 − q) ≥ tmin > 0. Additional conditions required by the concrete preliminary estimator
+are stated in Appendix B.2.
+Gibbs policy and directed policy loss. For the Gibbs policy in equation 2 and value function in
+equation 3, substituting the log probability ratio into the regularized policy objective gives
+Vθ (π) = F (θ) − τ Eµe KL(π(· | s) ∥ πθ (· | s)) .
+Thus πθ is the unique optimizer. Differentiating the log partition function yields
+∇F (θ) = Es∼µe Ey∼πθ (·|s)[ϕ(s, y)], ∇2F (θ) = 1 τ Es∼µe Covy∼πθ (·|s)[ϕ(s, y)].
+In particular, F is convex. If the policy optimized at parameter y is evaluated under reward parameter
+x, linearity of the reward gives Vx(πy ) = F (y) + ∇F (y)⊤(x − y), and therefore
+F (x) − Vx(πy ) = DF (x, y) = τ Eµe KL(πy (· | s) ∥ πx(· | s)) .
+Hence the first Bregman argument is the reward under which performance is evaluated, whereas the
+second determines the deployed policy. At the local center,
+DF (θ0, θ0 + h) = 1 2 h⊤G0h + o(∥h∥2), G0 = ∇2F (θ0). (18)
+This gives the policy weighting used by NAOD.
+14
+A.2 SCORES, INFORMATION, AND LOCAL ASYMPTOTIC NORMALITY
+Let sp(u) = log(1 + eu). For judge labels Yiℓ and trusted labels Hj , the total negative log likelihood
+is
+Qn(γ) =
+L∑
+i=1
+ni∑
+ℓ=1
+{
+sp(v⊤ i γ) − Yiℓv⊤ i γ } + nc∑
+j=1
+{
+sp(X ⊤ cj θ) − Hj X ⊤ cj θ } .
+Define the total score and observed information by Un(γ) = −∇Qn(γ) and In(γ) = ∇2Qn(γ).
+A judge observation with probability qi(γ) = σ(v⊤ i γ) contributes (Yiℓ − qi(γ))vi to the score and
+qi(γ){1 − qi(γ)}viv⊤ i to the information. Trusted observations have the same form with padded
+features. Hence Qn is globally convex.
+At the correctly specified Bernoulli center,
+Mn := 1 n EIn(γ0) = 1 n Cov{Un(γ0)} −→ Mκ(ξ).
+The equality between score covariance and curvature is specific to the correctly specified Bernoulli
+experiment. Appendix A.4 treats soft feedback separately. Let ∆n = Un(γ0)/√n. Bounded inde-
+pendent score summands in fixed dimension give supn E∥∆n∥4 < ∞, while the normalized Hessian
+differs from its expectation by OL4 (n−1/2) when current trusted covariates are random. For fixed
+covariate arrays, it is deterministic conditional on the features.
+Proposition A.1 (Conditional LAN). Under the regularity conditions of Appendix A.1,
+∆n ⇒ N (0, Mκ(ξ)) ,
+and, writing ℓn = −Qn, for every fixed R < ∞,
+ℓn
+(
+γ0 + η√n ) − ℓn(γ0) = η⊤∆n − 1 2 η⊤Mκ(ξ)η + oP (1)
+uniformly over ∥η∥ ≤ R. The same derivative and moment bounds hold uniformly along bounded
+local truth sequences.
+Proof. Every scalar projection of ∆n is a triangular array of independent centered bounded terms
+whose largest summand is O(n−1/2) and whose total variance converges to the corresponding
+quadratic form of Mκ(ξ). The triangular-array central limit theorem and the Cram´er–Wold device
+give the Gaussian limit. A third-order Taylor expansion of the log likelihood around γ0 gives the
+displayed quadratic likelihood ratio. Bounded third derivatives make the remainder O(n−1/2) uni-
+formly on each fixed local ball, while normalized information converges uniformly to Mκ(ξ).
+A.3 EFFICIENT TARGET INFORMATION AND POLICY-NULL DIRECTIONS
+Suppress (κ, ξ) and partition the correctly specified Bernoulli information as
+M =
+( A C
+C ⊤ D
+)
+≻ 0.
+Let (Sθ , Sa) denote the target and nuisance components of the limiting LAN score, whose covari-
+ance is M. Since D ≻ 0, define Seff = Sθ − CD−1Sa. Then
+Cov(Seff , Sa) = 0, Cov(Seff ) = A − CD−1C ⊤ = Ieff .
+Thus the Schur complement removes exactly the target-score component linearly reproducible by
+nuisance-score variation. Equivalently, for every target direction h,
+h⊤Ieff h = min b∈Rr { h⊤Ah − 2h⊤Cb + b⊤Db } ,
+with minimizer b = D−1C ⊤h. Block elimination gives
+Pθ M −1P ⊤ θ = I −1 eff . (19)
+15
+Finally, with K = A−1/2CD−1/2,
+A−1/2Ieff A−1/2 = I − KK ⊤. (20)
+The latter is the whitening identity used by the target–nuisance coupling analysis.
+At the saturation extreme, if the judge target-score directions lie entirely in the nuisance-score span,
+judge feedback contributes no additional effective information for the human target. In particular,
+if Wi = Xi with unrestricted nuisance coefficients, the judge likelihood identifies only θ + a, and
+Ieff = κHc.
+Policy-null directions. Theorem 4.1 states the lower bound directly for G0 ≻ 0. For the Gibbs
+policy, the reduction required when G0 ⪰ 0 is exact.
+Proposition A.2 (Exact policy-null quotient). Let N = ker ∇2F (θ0). For the finite-response Gibbs
+policy with full-support reference policy, N is the same at every finite parameter. For every h ∈ N
+and finite t,
+πθ+th(· | s) = πθ (· | s) for µe-almost every s.
+In orthogonal coordinates θ = (β, ζ) ∈ N ⊥ ⊕ N , the value decomposes as F (β, ζ) = f (β) + c⊤ζ,
+so
+DF
+(
+(β, ζ), (β′, ζ ′) ) = Df (β, β′).
+Unless the policy loss is identically zero, ∇2f (β0) ≻ 0.
+Proof. For h ∈ N , the covariance representation of the policy Hessian gives
+0 = h⊤∇2F (θ0)h = 1 τ Eµe Varπθ0 (·|s){h⊤ϕ(s, y)}.
+Because the Gibbs policy has full support, h⊤ϕ(s, y) must be constant over responses for almost
+every prompt. Adding th therefore multiplies every unnormalized Gibbs weight at that prompt by
+the same factor, leaving the normalized policy unchanged and making F affine along h. The same
+response-constant characterization holds at every finite parameter, so the null space is parameter-
+independent. The affine component cancels from the Bregman divergence, giving the quotient rep-
+resentation.
+Policy-null target coordinates may therefore be treated as additional nuisance coordinates. Apply-
+ing the positive-curvature argument on N ⊥ yields the same policy-weighted trace criterion in the
+original coordinates.
+A.4 SOFT FEEDBACK AND SANDWICH POLICY RISK
+For binary evaluation comparisons with equal reference weights and τ = 1, let Fe(θ) =
+Ee sp(X ⊤θ) up to an affine term. Under the correctly specified human model,
+CE(θ) − CE(θ⋆) = DFe (θ, θ⋆), Regret(πθ ; θ⋆) = DFe (θ⋆, θ).
+The two losses therefore have opposite Bregman orientations, although both have the same local
+quadratic expansion
+1
+2 (θ − θ⋆)⊤∇2Fe(θ⋆)(θ − θ⋆) + o(∥θ − θ⋆∥2).
+This distinction is used in Appendix F.2, where proxy policy regret and held-out human cross-
+entropy are separate endpoints.
+Now allow conditionally independent responses Ynj ∈ [0, 1]. The logistic loss remains sp(v⊤ nj γ) −
+Ynj v⊤ nj γ, with
+Un(γ) =
+∑
+j
+vnj {Ynj − qnj (γ)}, In(γ) =
+∑
+j
+qnj (γ){1 − qnj (γ)}vnj v⊤ nj ,
+where qnj (γ) = σ(v⊤ nj γ). Hence soft and Bernoulli responses share the same logistic curvature,
+while their score covariances need not agree.
+16
+Proposition A.3 (Soft-label sandwich policy risk). Suppose interior population roots γ† n =
+(θ†⊤ n , a†⊤ n )⊤ → γ† satisfy EUn(γ† n) = 0, and
+Mn := 1 n EIn(γ† n) → M ≻ 0, Ωn := 1 n Cov{Un(γ† n)} → Ω ⪰ 0.
+Assume a regular estimator satisfies
+√n(ˆγn − γ† n) = M −1 Un(γ† n)√n + oL2 (1).
+Partition M =
+( A C
+C⊤ D
+)
+, set Ieff = A − CD−1C ⊤, L = [Id − CD−1], and Ωeff = LΩL⊤. Then,
+with G† = ∇2F (θ†),
+n EDF (θ† n, ˆθn) −→ Ψsoft := 1 2 tr ( G†I −1 eff Ωeff I −1 eff ) .
+If every row is additionally mean-correct, E[Ynj | vnj ] = qnj (γ† n), then
+Ω ⪯ M, Ωeff ⪯ Ieff , Ψsoft ≤ 1 2 tr ( G†I −1 eff ) .
+For correctly specified Bernoulli feedback, all three inequalities become equalities.
+Proof. The assumed asymptotic linear expansion gives target covariance Pθ M −1ΩM −1P ⊤ θ . Since
+LM = [Ieff 0], block elimination gives Pθ M −1 = I −1 eff L, which yields the stated sandwich covariance and, after the local Bregman expansion, the policy-risk limit.
+Under mean correctness and 0 ≤ Ynj ≤ 1,
+Var(Ynj | vnj ) = qnj (1 − qnj ) − E[Ynj (1 − Ynj ) | vnj ] ≤ qnj (1 − qnj ).
+Conditional independence and summation of the score-covariance contributions give Ω ⪯ M. Con-
+gruence by L gives Ωeff ⪯ Ieff and hence the risk bound. For Bernoulli responses, Ynj (1−Ynj ) = 0
+almost surely, so equality is recovered.
+Theorem A.4 (Least-favorable bounded soft feedback). Fix an admissible design ξ ∈ Ξ and sup-
+pose the conditions of Proposition A.3 hold under mean correctness with limiting root γ† = γ0. Let
+Ψsoft(ξ; P ) denote the limiting sandwich policy-risk coefficient under a conditionally independent
+response law P with the same conditional means and responses in [0, 1]. The supremum over all
+such response laws for which the asymptotic expansion in Proposition A.3 holds is
+sup
+P
+Ψsoft(ξ; P ) = Φκ(ξ).
+The supremum is attained by conditionally Bernoulli feedback with the same conditional means.
+Consequently,
+arg min
+ξ∈Ξ
+sup
+P
+Ψsoft(ξ; P ) = arg min ξ∈Ξ Φκ(ξ).
+Thus the NAOD criterion minimizes the worst-case leading sandwich policy-risk coefficient over the
+bounded mean-correct soft-feedback class.
+Proof. Fix ξ. Under mean correctness, the logistic curvature depends on the conditional means but
+not on the conditional variances of the responses. Hence all response laws considered in the theorem
+have the same limiting curvature Mκ(ξ) and the same effective information Ieff,κ(ξ).
+For any such response law P , Proposition A.3 gives
+ΩP ⪯ Mκ(ξ).
+With L = [Id − Cξ D−1 ξ ], congruence preserves the Loewner order and therefore
+Ωeff,P = LΩP L⊤ ⪯ LMκ(ξ)L⊤ = Ieff,κ(ξ).
+Since G0 ⪰ 0 and Ieff,κ(ξ) ≻ 0,
+Ψsoft(ξ; P ) ≤ 1 2 tr ( G0Ieff,κ(ξ)−1) = Φκ(ξ).
+17
+Now take conditionally Bernoulli responses with the same conditional means. Then
+Var(Ynj | vnj ) = qnj (γ0){1 − qnj (γ0)},
+so the score covariance equals the logistic curvature. Hence ΩP = Mκ(ξ) and Ωeff,P = Ieff,κ(ξ),
+which gives Ψsoft(ξ; P ) = Φκ(ξ). The upper bound is therefore attainable and the first claim
+follows.
+Because the equality supP Ψsoft(ξ; P ) = Φκ(ξ) holds pointwise for every admissible design, mini-
+mizing both sides over Ξ gives the stated equality of minimizer sets.
+The Arena experiment in Section 6.2 uses the archived soft target YJ = pA + 1 2 pT ∈ [0, 1]. NAOD therefore uses the same logistic curvature geometry as in the Bernoulli theory without identifying
+curvature with score covariance. Under mean correctness, Proposition A.3 gives the corresponding
+sandwich risk, while Theorem A.4 shows that the population curvature criterion underlying NAOD
+is the worst-case leading sandwich policy-risk coefficient over bounded mean-correct soft feedback.
+Under mean misspecification, the sandwich result describes fluctuations around the joint population
+root rather than eliminating displacement of that root from the human target.
+B THEORY FOR NUISANCE-ADJUSTED OPTIMAL DESIGN
+This appendix develops the theory used in Section 3 and Sections 4.1–4.3. We first connect
+acquisition-dependent residual exposure to target displacement and policy loss, then prove the con-
+ditional local minimax characterization and attainment of the NAOD criterion. We finally give the
+explicit separation from Target-info and formalize the target–nuisance coupling diagnostic used in
+the empirical analysis.
+B.1 ACQUISITION-DEPENDENT RESIDUAL EXPOSURE
+Section 3 defines the probability-scale judge discrepancy δ(z) = q(z) − p⋆(z) and the acquired
+residual score bξ = Eξ [δ(Z)X(Z)]. The change-of-measure identity in equation 5 does not require
+a parametric model for the judge discrepancy. We now give its consequences for a nuisance-ignorant
+reward fit.
+Suppose an interior population root θξ satisfies Eξ [(q − pθξ )X] = 0, and write ∆ = θξ − θ⋆. Define
+the integrated statistical and policy curvatures
+Hξ =
+∫ 1
+0
+Eξ
+[
+σ′( X ⊤(θ⋆ + t∆) ) XX ⊤] dt, Gξ = 2 ∫ 1
+0
+(1 − t)∇2F (θξ − t∆) dt.
+Subtracting the population score equations and integrating the logistic derivative along the segment
+from θ⋆ to θξ gives Hξ ∆ = bξ . Hence, whenever Hξ ≻ 0,
+θξ − θ⋆ = H −1 ξ bξ , DF (θ⋆, θξ ) = 1 2 b⊤ ξ H −1 ξ Gξ H −1 ξ bξ .
+Thus policy impact depends on how the residual aligns with reward-score directions under the ac-
+quired law rather than on residual magnitude alone.
+The joint target–nuisance model gives a complementary local interpretation. Holding the hu-
+man parameter at θ0, define bξ (a) = ∑L i=1 ξi{qθ0 ,a(zi) − pθ0 (zi)}Xi. Differentiation gives
+∂bξ (a)/∂a⊤ = Cξ (a), as in equation 9. Since bξ (0) = 0, the fundamental theorem of calculus
+yields
+bξ (a) =
+∫ 1
+0
+Cξ (ta)a dt, bξ
+(
+a0 + υ√n ) − bξ (a0) = Cξ (a0)υ√n + O(n−1).
+Hence the same cross-information that produces the Schur-complement adjustment in equation 8
+also controls the local sensitivity of the exposed target score.
+B.2 CONDITIONAL LOCAL MINIMAX RISK AND ATTAINMENT
+We condition throughout on the historical information FP , so the representation W , allocation ξ,
+and all design quantities are fixed before the current outcomes are observed. Write M = Mκ(ξ) as
+in equation 7 and Ge = diag(G0, 0).
+18
+Preliminary estimation and projected one-step estimator. For attainment, assume κ > 0, a
+common positive lower bound on normalized trusted likelihood curvature over Kθ , a common pos-
+itive lower bound on the weighted nuisance Gram matrix ∑ i(ni/n)WiW ⊤ i , and a fixed positive distance of the local truths from the boundary of K = Kθ × Ka. Let cs > 0 be smaller than one half
+of a valid asymptotic lower bound on λmin(M ).
+Let ~θn minimize the trusted negative log likelihood on Kθ . Holding its target contribution fixed as
+an offset, let
+~an ∈ arg min a∈Ka
+L∑
+i=1
+ni∑
+ℓ=1
+{
+sp(X ⊤ i ~θn + W ⊤ i a) − Yiℓ(X ⊤ i ~θn + W ⊤ i a) } .
+Set ~γn = (~θ⊤ n , ~a⊤ n )⊤. If the declared nuisance-curvature check fails, a fixed interior anchor may
+be used. Under the stated conditions, this event is asymptotically negligible. The guarded one-step
+update is
+γ◦ n =
+{~γn + In(~γn)−1Un(~γn), λmin{In(~γn)/n} ≥ cs,
+~γn, otherwise, ˆγn = ProjK(γ◦ n),
+with target output ˆθn = Pθ ˆγn. The preliminary and one-step update may use the same current
+observations. No independence between them is assumed.
+Strong convexity of the trusted likelihood and the bounded-score moment bound from Appendix A.2
+give ∥~θn − θn,h∥L4 = O(n−1/2). At the true nuisance coefficient, the normalized offset score is a
+centered judge-score average plus a term Lipschitz in ~θn − θn,h. The nuisance Gram lower bound
+and the common interior probability bound therefore give ∥~an − an,υ ∥L4 = O(n−1/2), and hence
+∥~γn − γn,η ∥L4 = O(n−1/2) uniformly on every fixed local parameter ball.
+To obtain the one-step expansion, put en = ~γn − γn,η , ˆHn = In(~γn)/n, and H n = ∫ 1 0 In(γn,η +
+ten)/n dt. Since the derivative of the score is minus the information, on the guard event the Newton
+update satisfies the exact identity
+√n(γ◦ n − γn,η ) = ˆH −1 n Un(γn,η )√n + ˆH −1 n ( ˆHn − H n)√n en.
+Normalized Hessians are uniformly Lipschitz on the compact neighborhood, so ∥ ˆHn − H n∥op ≤
+C∥en∥. The second term is therefore OL2 (n−1/2). Hessian concentration from Appendix A.2,
+local information convergence, and the fixed spectral guard permit replacing ˆH −1 n by M −1. The
+guard complement has vanishing squared contribution by the fourth-moment bound, and the fixed
+boundary margin makes the final projection asymptotically inactive in mean square. Consequently,
+√n(ˆγn − γn,η ) = M −1 Un(γn,η )√n + oL2 (1)
+uniformly on bounded local parameter sets.
+The same argument will be used in Appendix D.2 around a nearby population root rather than
+the correctly specified center. More generally, if an interior population root γ† n has normalized
+expected Hessian and score covariance converging to the same M ≻ 0, and a preliminary satisfies
+rn = ∥~γn − γ† n∥L4 = o(n−1/4), then the nonlinear Newton remainder is OL2 (√n r2 n) = o(1) and
+√n(ˆγn − γ† n) = M −1 Un(γ† n)√n + oL2 (1).
+Conditional local minimax lower bound. We now prove the lower-bound part of Theorem 4.1.
+Assume first G0 ≻ 0. Fix ε ∈ (0, 1) and a bounded local parameter set. Continuity of the policy
+Hessian gives a neighborhood of θ0 on which ∇2F ⪰ (1 − ε)G0. Project the rescaled output of an
+arbitrary reward estimator onto a fixed G0-metric ball containing the target local parameters. Metric
+projection cannot increase its quadratic distance to any point in this ball. For decisions outside the
+19
+local neighborhood, convexity together with positive local curvature gives a fixed positive policy
+loss, whereas the projected quadratic loss remains bounded. Hence, for all sufficiently large n,
+nDF
+(
+θ0 + h√n , Tn
+)
+≥ 1 − ε 2 ∥T n − h∥2 G0 ,
+where T n denotes the corresponding localized rescaled decision.
+Place a smooth product prior on η supported on (−t, t)k, with prior Fisher information π2t−2Ik.
+Let En = T n − Pθ η and let Sn be the joint score of the conditional likelihood and this local prior.
+Integration by parts in the local parameter gives E[EnS⊤ n ] = Pθ . Writing Jn = E[SnS⊤ n ], positive
+semidefiniteness of
+E
+[
+(En − Pθ J −1 n Sn)(En − Pθ J −1 n Sn)⊤]
+therefore gives
+E[EnE⊤ n ] ⪰ Pθ J −1 n P ⊤ θ , Jn = Eη In(η) + π2t−2Ik,
+where In(η) is Fisher information for the local coordinate η. The regularity conditions in Ap-
+pendix A.1 imply that In(η) → M uniformly on every fixed prior support. Taking the trace against
+G0, using worst-case risk to dominate prior-averaged risk, and then letting n → ∞, t → ∞, and
+ε ↓ 0 yields equation 11, because equation 19 gives Pθ M −1P ⊤ θ = I −1 eff,κ. When G0 ⪰ 0 is singular,
+Proposition A.2 removes the exact policy-null coordinates and the same argument applies on the
+policy-relevant quotient.
+Attainment. Under correct specification, Un(γn,η )/√n is centered, its covariance converges to
+M, and its fourth moments are uniformly bounded. Combining the one-step expansion with the
+local Bregman expansion in equation 18 and the resulting uniform integrability gives
+n Eη DF (θn,h, ˆθn) −→ 1 2 tr(GeM −1) = Φκ(ξ)
+uniformly on every fixed local parameter ball. Thus the projected one-step estimator attains the
+lower-bound constant in Theorem 4.1.
+B.3 SEPARATION AND TARGET–NUISANCE COUPLING
+Proposition B.1 (Separation from Target-info). Let λ > 1, and consider the scalar two-type model
+with (X1, X2) = (2λ, 2), (W1, W2) = (2, −2λ), θ0 = a0 = 0, and Hc = (λ2 + 1)/2. For
+unrestricted allocation with κ > 0 and G0 > 0, Target-info selects ξT = (1, 0), whereas NAOD
+selects ξ⋆ = (λ, 1)/(λ + 1). Their leading risk ratio is
+Φκ(ξT)
+Φκ(ξ⋆) = 1 + 2(λ2 + 1) κ(λ + 1)2 > 1.
+Proof. At the zero center, every judge variance is 1/4. If x ∈ [0, 1] denotes the fraction of judge
+labels assigned to the first type, the two judge information atoms are
+J1 =
+(
+λ2 λ
+λ 1
+)
+, J2 =
+(
+1 −λ
+−λ λ2
+)
+.
+The raw target information is κHc + xλ2 + (1 − x), which is strictly increasing in x because λ > 1.
+Hence Target-info selects x = 1.
+For the judge block J (x) = xJ1 + (1 − x)J2, the nuisance entry is D(x) = x + λ2(1 − x) and
+det J (x) = x(1−x)(λ2 +1)2. Because trusted information enters only the target block, the effective
+target information is
+Ieff (x) = κHc + x(1 − x)(λ2 + 1)2 x + λ2(1 − x) .
+The derivative of the second term has roots λ/(λ + 1) and λ/(λ − 1). Only the first lies in [0, 1],
+and the derivative changes from positive to negative there. Thus NAOD selects x⋆ = λ/(λ + 1). At
+this allocation, Ieff (x⋆) = κHc + (λ2 + 1)2/(λ + 1)2, whereas Ieff (1) = κHc. Since the scalar
+leading policy risk is G0/{2Ieff (x)} by equation 10, substituting Hc = (λ2 + 1)/2 gives the stated
+ratio.
+20
+This construction isolates the acquisition criterion because both rules use the same correctly spec-
+ified joint model and final estimator, while Target-info favors the type with the largest raw target
+block even when that type cannot separate target from nuisance variation.
+Target–nuisance coupling. For any positive-definite design, define
+Kξ = Aκ(ξ)−1/2Cξ D−1/2 ξ , ρ2(ξ) = ∥Kξ ∥2 op.
+Positive definiteness of the Schur complement implies 0 ≤ ρ2(ξ) < 1. By the whitening identity
+in equation 20, if ρ2 j are the eigenvalues of Kξ K ⊤ ξ , then 1 − ρ2 j are the corresponding fractions of
+whitened target information remaining after nuisance adjustment. Thus ρ2(ξ) records the strongest
+target–nuisance coupling. Values near one indicate a target-score direction that is nearly repro-
+ducible by nuisance variation and for which raw Target-info can substantially overstate usable target
+information.
+This coupling measure is geometric rather than policy-weighted, so its consequence for policy risk
+also depends on whether the coupled target directions receive substantial weight under G0. The
+Arena analysis in Figure 5 and Table 12 evaluates ρ2 for the Target-info-selected design and uses
+it as a diagnostic of target–nuisance confounding rather than as a finite-sample prediction of the
+realized NAOD gain.
+C FINITE-POOL SELECTION AND COMPUTATION
+This appendix gives the optimization, statistical, and computational details for the finite-pool proce-
+dure in Section 4.4. We first justify the convex relaxation and its executable optimality certificate,
+then prove Theorem 4.2 directly for the realized set of distinct comparisons. We finally separate
+plug-in error from numerical optimization error and record the computational cost of the implemen-
+tation.
+C.1 FINITE-POOL OPTIMIZATION AND CERTIFICATES
+For the fitted finite-pool criterion in equation 12, write ˆIx = ˆI(x). The seed S0 is chosen only
+when needed to keep fitted information positive definite. Because all information atoms are positive
+semidefinite, positive definiteness of the trusted-plus-seed information then implies ˆIx ≻ 0 for every
+x ∈ XB .
+The map M ↦→ 1 2 tr(GM −1) is convex for G ⪰ 0 on the positive-definite cone. Indeed, for a symmetric perturbation H,
+d2
+dt2
+1
+2 tr
+{
+G(M + tH)−1}⏐⏐⏐⏐
+t=0
+= tr
+(
+GM −1HM −1HM −1) ≥ 0.
+Since ˆI(x) is affine in x, fB is convex on XB . Differentiation gives the gradient used by the linear
+oracle.
+For a feasible relaxed point x, define the full Frank–Wolfe gap
+gFW(x) = max u∈XB ∇fB (x)⊤(x − u).
+Convexity gives 0 ≤ fB (x) − minu∈XB fB (u) ≤ gFW(x). The word full is important because the
+linear oracle must optimize over the complete declared feasible set. Under the group constraints in
+Section 4.4, this oracle is exact. After fixing the seed coordinates, it selects the smallest gradient
+coefficient in each available group and then the required number of groups with the smallest such
+coefficients.
+Let ˆx be the final relaxed iterate and let S be the returned feasible subset after rounding and ex-
+changes. Write fB (S) = fB (1S ), and let f ⋆ B,int denote the minimum over feasible integer selec-
+tions. Since every integer design is feasible for the relaxation,
+0 ≤ fB (S) − f ⋆ B,int ≤ fB (S) − fB (ˆx) + gFW(ˆx). (21)
+21
+Algorithm 1 NAOD finite-pool acquisition
+Input Fitted information atoms { ˆJi}N i=1, policy weight ˆGe, trusted information ˆIc, budget B,
+feasible set XB , seed S0, tolerance ε > 0, and iteration limit Tmax.
+1: Choose x ∈ XB with ˆI(x) ≻ 0.
+2: for t = 1, . . . , Tmax do
+3: Compute st ∈ arg minu∈XB ∇fB (x)⊤u.
+4: if ∇fB (x)⊤(x − st) ≤ ε then
+5: break
+6: end if
+7: Choose αt ∈ arg minα∈[0,1] fB (x + α(st − x)).
+8: Update x ← x + αt(st − x).
+9: end for
+10: Set ˆx ← x and recompute gFW(ˆx).
+11: Round ˆx by largest weights to a feasible set S of size B, including S0 and respecting all group
+capacities.
+12: Apply feasible exchanges that decrease fB (S) and preserve positive-definite fitted information.
+13: Freeze S before observing its judge labels.
+14: return S and the certificate in equation 21.
+Thus the final Frank–Wolfe gap and the actual rounding-and-exchange change give a computable
+certificate for the returned subset under the frozen fitted criterion. This is an optimization certificate,
+not a statistical confidence interval and not a certificate that the fitted information equals population
+information. The complete optimization and integerization procedure is summarized in Algorithm 1.
+The final gap is recomputed regardless of whether optimization stops by tolerance or by the iteration
+limit. Reaching the limit is not treated as convergence. Improving exchanges can only reduce the
+certificate because equation 21 is evaluated at the final returned subset. The selected IDs and their
+fitted information are frozen before any selected judge outcome is revealed.
+C.2 STATISTICAL GUARANTEES FOR DISTINCT COMPARISONS
+We now prove Theorem 4.2. Unlike the fixed-support analysis in Appendix B.2, the selected com-
+parisons need not repeat a finite set of feature types. The proof therefore retains each selected row
+and works with the realized information matrix MB appearing in the theorem.
+Distinct-comparison regularity. Condition on the historical data, candidate features, and the se-
+lected set SB , all fixed before the selected outcomes are observed. The dimensions d and r are
+fixed. Selected and trusted feature rows are uniformly bounded. Current labels are conditionally in-
+dependent and correctly specified under the joint Bernoulli model. The parameter centers lie a fixed
+positive distance from the boundary of a common compact product set. Assume nc,B /B is bounded
+above and away from zero, trusted likelihood curvature has a common positive lower bound, and
+λmin(MB ) ≥ µ > 0. The guards, projection region, and derivative bounds are the same as in
+Appendix B.2.
+For γB,η = γ0 + η/
+√
+B, let MB (η) be the expected joint information divided by B at the local truth.
+Bounded rows and bounded logistic derivatives imply, for every fixed R < ∞,
+sup
+∥η∥≤R
+∥MB (η) − MB ∥op = OR(B−1/2).
+No convergence of MB is needed for this comparison.
+Let UB denote the total joint score from the trusted block and the selected judge records, and define
+∆B,η = UB (γB,η )/
+√
+B. There are O(B) independent bounded score summands, so ∆B,η has
+uniformly bounded fourth moments on bounded local parameter sets, and the normalized observed
+information has L4 fluctuation O(B−1/2) when trusted covariates are random. Trusted curvature
+gives the target preliminary an OL4 (B−1/2) error. Moreover, the nuisance principal block of MB is
+at least µIr . Since logistic variances are at most 1/4, B−1 ∑ i∈SB WBiW ⊤ Bi ⪰ 4µIr , which supplies
+22
+the strong convexity required by the offset nuisance fit. The full preliminary is therefore root-B in
+L4.
+Applying the exact Newton expansion from Appendix B.2 with the finite-array information retained
+gives √
+B(ˆγB − γB,η ) = MB (η)−1∆B,η + oL2 (1)
+uniformly over bounded η and eligible frozen selected arrays. The guard complement and final
+projection are negligible by the common information floor, fourth-moment bounds, and boundary
+margin.
+Under correct specification, Cov(∆B,η ) = MB (η). Hence the leading expected policy quadratic
+form is 1 2 tr{GeMB (η)−1}. The preceding OR(B−1/2) information comparison, the inverse- information bound, and the local Bregman expansion in equation 18 then yield exactly equation 13,
+uniformly over bounded local parameters. This proves the risk statement in Theorem 4.2 without
+requiring the selected empirical proportions to approach a fixed-support allocation.
+If MB → M∞ ≻ 0, the bounded triangular-array central limit theorem and the same third-order
+likelihood expansion as in Proposition A.1 give a LAN experiment with information M∞. The
+localized lower-bound argument of Appendix B.2 therefore gives the corresponding conditional
+local minimax bound. If G0 is singular, Proposition A.2 applies on the policy-relevant quotient.
+The theorem is conditional on the realized selected set and uses its true information. It therefore
+preserves the statistical effect of rounding, but it does not assert that every rounded set satisfies the
+information floor, nor does fitted positive definiteness imply true positive definiteness. Those are
+separate plug-in questions addressed next.
+C.3 PLUG-IN ERROR, NUMERICAL ACCURACY, AND COMPUTATION
+Plug-in error. Define the population counterpart by f 0 B (x) = 1 2 tr{GeI0(x)−1}, where I0(x) =
+Ic + ∑N i=1 xiJi, and recall that fB in equation 12 uses the fitted quantities ˆGe and ˆI(x). Suppose
+both information matrices have eigenvalues at least µB > 0 over the feasible family. The inverse identity and the trace inequality give
+|fB (x) − f 0 B (x)| ≤ ∥ ˆGe − Ge∥∗ 2µB + tr(Ge) 2µ2 B ∥ˆI(x) − I0(x)∥op.
+For example, bounds ∥ˆIc − Ic∥op ≤ δc and maxi ∥ ˆJi − Ji∥op ≤ δJ imply supx∈XB ∥ˆI(x) − I0(x)∥op ≤ δc + BδJ because every feasible design has total mass B.
+Let ∆B = supx∈XB |fB (x) − f 0 B (x)|. If S0,⋆ B minimizes the population criterion over feasible integer selections, then the fitted optimization certificate and two applications of the uniform plug-
+in bound give
+0 ≤ f 0 B (S) − f 0 B (S0,⋆ B ) ≤ 2∆B + fB (S) − fB (ˆx) + gFW(ˆx).
+Thus plug-in error and numerical/rounding error enter separately. A small Frank–Wolfe certificate
+establishes accurate optimization of the fitted objective. It does not by itself establish that the fitted
+objective accurately represents the population criterion or that the joint model is correctly specified.
+Numerical accuracy of the estimator. The statistical proofs in Appendix B.2 are written for exact
+trusted and offset preliminary minimizers, but approximate convex solutions preserve the required
+rates under a quantitative stopping rule. For a normalized convex objective Q with Hessian bounded
+below by cI, let t⋆ be its constrained minimizer and define the global first-order gap gQ(t) =
+maxu∈K ∇Q(t)⊤(t − u). Strong convexity and convexity give
+c
+2 ∥t − t⋆∥2 ≤ Q(t) − Q(t⋆) ≤ gQ(t).
+Hence gaps of order O(n−1 c ) for the normalized trusted objective and O(B−1) for the normalized
+nuisance objective yield numerical errors of order O(n−1/2 c ) and O(B−1/2), respectively, or smaller,
+leaving the one-step expansions unchanged. Selection line searches need not themselves prove
+convergence because the final Frank–Wolfe gap is recomputed at the returned relaxed point and is
+the quantity entering equation 21.
+23
+Computation. For k = d + r, each fitted information atom has rank-one form ˆJi = ˆtiˆviˆv⊤ i .
+Storing (ˆti, ˆvi) rather than a dense k × k matrix for every candidate requires O(N k + k2) memory.
+After factorizing ˆIx, the gradient coordinate can be evaluated as
+∂fB (x)
+∂xi
+= − 1 2 ˆti ˆv⊤ i ˆI −1 x ˆGe ˆI −1 x ˆvi.
+A dense full information-and-gradient evaluation costs O(N k2 + k3), with the k3 term coming from
+the factorization. The implementation uses positive-definite factorizations and linear solves rather
+than forming matrix inverses explicitly. Total selection time additionally depends on the number of
+Frank–Wolfe iterations, line-search evaluations, rounding, and improving exchanges.
+D LEARNING THE JUDGE-DEVIATION REPRESENTATION
+This appendix proves the representation-learning results in Sections 5.1 and 5.2. We first character-
+ize the target effect of representation error and the exact cancellation of modeled nuisance directions,
+then prove the finite-sample representation cost in Theorem 5.1 and its design-ranking consequence.
+We finally give the higher-order population-root expansion that clarifies the limit of first-order can-
+cellation.
+D.1 REPRESENTATION ERROR AND ORACLE RECOVERY
+Recall the learned-representation residual em in equation 14 and the target influence operator Bm
+and policy kernel Rm in equation 15. We first justify the first-order interpretation of these quantities.
+Proposition D.1 (Local representation-error expansion). Fix the learned representation, nuisance
+center, and allocation, and suppose the regularity conditions of Appendices A.1 and B.2 hold with
+positive joint information Mm. If the true judge logits equal the nominal logits at γ0m plus a
+sufficiently small deterministic vector e ∈ RL, while the trusted model remains correctly specified
+at θ0, then the fitted population score has a unique local root γ† m(e) satisfying
+γ† m(e) − γ0m = M −1 m
+L∑
+i=1
+ξm,itm,ivm,iei + O(∥e∥2).
+Consequently,
+Pθ {γ† m(e) − γ0m} = Bme + O(∥e∥2).
+Proof. Let Ψm(γ, e) denote the normalized expected fitted score when the true judge logit at type
+i is v⊤ m,iγ0m + ei, while the trusted probabilities remain those of θ0. At (γ0m, 0), the score is zero,
+its derivative with respect to γ is −Mm, and its derivative with respect to e applied to a direction e
+is ∑ i ξm,itm,ivm,iei. The inverse-information bound and bounded logistic derivatives give a local
+implicit-function expansion with the stated linear term and an O(∥e∥2) remainder. Taking target
+coordinates and using the definition of Bm in equation 15 gives the second display.
+The operator Bm annihilates representation errors that lie in the learned nuisance span. In particular,
+for any c ∈ Rr ,
+Bm ˆWmc = Pθ M −1 m
+L∑
+i=1
+ξm,itm,ivm,i ˆW ⊤ m,ic = Pθ M −1 m Mm
+(0
+c
+)
+= 0,
+so Bm ˆWm = 0. Thus an error component in the column span of ˆWm has no first-order effect on
+the target parameter. More strongly, if e = ˆWmc and a0m + c remains in the admissible interior
+neighborhood, then γ0m + (0⊤, c⊤)⊤ reproduces every perturbed judge logit exactly while leaving
+the trusted model unchanged. Such a represented error is therefore absorbed entirely by the nuisance
+coefficient, although estimating that coefficient still reduces effective target information through
+equation 8.
+Proposition D.1 also gives a generic oracle-recovery condition. Along a deterministic sequence of
+learned representations and designs, if ∥em∥ = o(n−1/4) and √n ∥Bmem∥ → 0, then the target
+24
+population-root displacement is o(n−1/2). The nearby-root one-step expansion in Appendix B.2
+then recovers the oracle leading policy risk. For random representation errors, expected-risk recov-
+ery additionally requires the moment control used below.
+D.2 FINITE-SAMPLE REPRESENTATION COST AND DESIGN REVERSALS
+Representation-learning regularity. Let Fm denote the historical information used to learn the
+judge-deviation representation. Conditional on Fm, the aligned representation ˆWm, nuisance center
+a0m, and realized allocation proportions ξm,i are fixed before the current outcomes are observed.
+We assume fixed support and parameter dimensions, common bounded feature and logit ranges,
+a common compact product parameter set whose nominal centers γ0m = (θ⊤ 0 , a⊤ 0m)⊤ remain a
+fixed positive distance from the boundary, and the trusted-curvature, nuisance-curvature, guard, and
+projection conditions of Appendix B.2 with common constants. Conditional on Fm, current judge
+outcomes are independent Bernoulli variables with their actual probabilities and are independent of
+a correctly specified trusted block. The trusted-to-judge sample ratio is bounded above and away
+from zero, and Mm ⪰ µI for some fixed µ > 0. In addition to the convergence assumptions in
+Theorem 5.1, assume supm E∥√m em∥4 < ∞.
+Proof of Theorem 5.1. Condition on Fm. On the event that ∥em∥ lies in the common local neigh-
+borhood, Proposition D.1 gives a population root γ† m satisfying
+γ† m − γ0m = M −1 m
+L∑
+i=1
+ξm,itm,ivm,iem,i + O(∥em∥2).
+The fourth-moment assumption gives P(∥em∥ > ε) = O(m−2) for every fixed sufficiently small
+ε > 0. Since n/m is bounded and policy loss is bounded on the common compact parameter set,
+these exceptional historical samples contribute o(1) to the expected policy loss after multiplication
+by n.
+On the local event, let
+∆m = Un(γ† m)√n , A† m = 1 n E[In(γ† m) | Fm].
+Because γ† m is the conditional population root, E[∆m | Fm] = 0. Bounded logistic derivatives and
+Proposition D.1 imply A† m = Mm + O(∥em∥) and Cov(∆m | Fm) = Mm + O(∥em∥).
+The trusted-plus-offset preliminary has L4 distance O(n−1/2 + m−1/2) from γ† m. Since n/m is
+bounded, the Newton argument of Appendix B.2, retaining the conditional matrix A† m, gives √n(ˆγn,m − γ† m) = (A† m)−1∆m + oL2 (1).
+Combining this expansion with the population-root expansion and taking target coordinates yields
+√n(ˆθn,m − θ0) = Pθ (A† m)−1∆m + √n Bmem + oL2 (1).
+Indeed, the omitted quadratic root remainder is negligible because √n ∥em∥2 L4 = O(√n/m) = o(1). The first leading term has conditional mean zero given Fm, whereas Bmem is Fm-measurable,
+so their cross second moment vanishes.
+Using the local policy expansion in equation 18, the common Hessian bound, and the fourth-moment
+controls therefore gives the finite-sequence identity
+n EDF (θ0, ˆθn,m) = EΦm + n 2 E[e⊤ mRmem] + o(1).
+This identity separates current-sample variation from representation-induced displacement before
+taking the historical-sample limit.
+Write Zm = √m em. The information floor uniformly bounds Φm and ∥Rm∥op, so Φm → Φ0
+in probability implies EΦm → Φ0. Moreover, Zm ⇒ ZP and Rm → R0 in probability imply
+Z ⊤ mRmZm ⇒ Z ⊤ P R0ZP . The uniform fourth-moment bound makes these quadratic forms uni-
+formly integrable, and hence
+E[Z ⊤ mRmZm] −→ E[Z ⊤ P R0ZP ] = tr(R0ΣP ) + b⊤ P R0bP .
+25
+Since n/m → λP , substitution into the preceding finite-sequence identity and division by n give
+exactly the risk expansion in equation 16.
+The same expansion gives the ranking result in Section 5.2. Applying equation 16 to NAOD and
+Target-info under the same representation-learning protocol, label budgets, and final estimator, and
+subtracting the two risks, gives equation 17. Thus the oracle ordering is recovered when n/m → 0,
+whereas for n/m → λP > 0 the design-dependent representation cost can contribute at the same
+leading order as the oracle sampling risk.
+D.3 HIGHER-ORDER REPRESENTATION EFFECTS
+First-order influence does not by itself characterize finite representation error. We therefore record
+the second-order population-root expansion that determines when cancellation of Bmem is sufficient
+for oracle recovery.
+For a fixed regular design, let V = [v1, . . . , vL], Λξ = diag(ξ1, . . . , ξL), T = diag(t1, . . . , tL), and
+define Lξ = M −1V Λξ T . For vc = (X ⊤ c , 0⊤)⊤, define
+QJ (e, f ) =
+L∑
+i=1
+ξiσ′′(v⊤ i γ0)vieifi,
+QM (h, g) =
+L∑
+i=1
+ξiσ′′(v⊤ i γ0)vi(v⊤ i h)(v⊤ i g) + κ E [ σ′′(X ⊤ c θ0)vc(v⊤ c h)(v⊤ c g) ] .
+Proposition D.2 (Second-order population-root expansion). Suppose the true judge logits are
+v⊤ i γ0 + ei, while the trusted model remains correctly specified at θ0. For sufficiently small e, the
+nearby fitted population root satisfies
+γ†(e) − γ0 = s1(e) + s2(e) + O(∥e∥3),
+s2(e) = 1 2 M −1{QJ (e, e) − QM (s1(e), s1(e))} ,
+where s1(e) = Lξ e. If e = W b and a0 + b remains in the admissible interior neighborhood, then
+γ†(e) = γ0 +(0⊤, b⊤)⊤ exactly, so the target displacement vanishes to every order and in particular
+s2(W b) = 0.
+Proof. Let ℓi = v⊤ i γ0. The normalized population score at γ0 + h under logit perturbation e is
+Ψ(h, e) =
+L∑
+i=1
+ξi{σ(ℓi + ei) − σ(ℓi + v⊤ i h)}vi + κ E [ {σ(X ⊤ c θ0) − σ(X ⊤ c θ0 + v⊤ c h)}vc ] .
+At (h, e) = (0, 0), the derivatives with respect to h and e are −M and V Λξ T , respectively, so the
+local root satisfies h = O(∥e∥). A second-order Taylor expansion of the true-mean and fitted-mean
+terms gives
+0 = V Λξ T e + 1 2 QJ (e, e) − M h − 1 2 QM (h, h) + O(∥e∥3 + ∥h∥3).
+The first-order relation gives h − s1(e) = O(∥e∥2). Bilinearity of QM then allows QM (h, h) to
+be replaced by QM (s1, s1) at third-order error, yielding the stated expansion. If e = W b, shifting
+only the nuisance coefficient reproduces the perturbed judge logits exactly and leaves the trusted
+probabilities unchanged, establishing exact cancellation.
+Proposition D.2 explains why first-order cancellation alone is insufficient at the n−1/4 scale. Along
+a sequence of learned representations and designs, a sufficient generic condition for representation
+error to be negligible at the oracle root-n scale is
+√n ∥Bmem∥ → 0, ∥em∥ = o(n−1/4),
+together with the corresponding moment control when em is random. Errors lying exactly in the
+learned nuisance span are different because they are absorbed by recentering the nuisance coefficient
+and are not subject to this generic first-order remainder condition.
+26
+E SYNTHETIC EXPERIMENTS
+This appendix provides the constructions and diagnostics underlying the synthetic results in Sec-
+tion 6.1. Section E.1 specifies the common protocol, Section E.2 gives the complete numerical
+evidence behind Figure 2, and Section E.3 tests mechanism boundaries not needed in the main text.
+E.1 EXPERIMENTAL PROTOCOL
+Common experimental setup. Unless an intervention explicitly changes one component, all
+controlled studies use independent Bernoulli observations from the canonical joint-logit model
+in equation 6, with the same target and nuisance representations, parameter region, and final
+estimator across acquisition rules. Oracle studies condition on a fixed nuisance representation.
+Representation-learning studies first generate independent historical human–judge data, freeze the
+learned representation and acquisition rule, and then generate independent current trusted and
+judge observations. Thus acquisition comparisons change the information collected rather than the
+outcome-generating law or final estimation procedure.
+Estimator and numerical implementation. The main studies use the projected one-step estima-
+tor of Appendix B.2. Trusted logistic regression supplies the target preliminary, an offset nuisance
+fit supplies the nuisance preliminary, and one guarded joint update is followed by projection. Nu-
+merical search and safeguard settings are summarized in Table 2. Numerical damping is used only
+to stabilize optimization and is never counted as statistical information. Fixed-support theoretical
+criteria are evaluated using the realized integer counts after rounding. The distinct-comparison ex-
+periment instead uses the finite-pool procedure of Algorithm 1 and the certificate in equation 21.
+Table 2: Common controlled-study protocol. Experiment-specific constructions and sample sizes
+are given in Sections E.2–E.3.
+Component Convention
+Current outcomes Independent Bernoulli trusted and judge labels
+Final estimator Trusted preliminary + offset nuisance preliminary + one joint update
+Target / nuisance radii 2 and 3, respectively, unless stated otherwise
+Preliminary gap tolerance 10−6 divided by fit sample size
+Nuisance-Gram threshold 10−10
+Joint-information guard 10−5
+Numerical damping 10−12I, search only
+Final likelihood Unpenalized
+Fixed-support design solver SLSQP, analytic gradient, tolerance 10−12, cap 600
+Finite-pool procedure Algorithm 1 framework, iteration cap 180
+Primary endpoint Scaled policy loss nDF , unless stated otherwise
+Replication units and uncertainty. For fixed-support studies, one independently generated
+Bernoulli dataset is one Monte Carlo replication, and MC SE is the sample standard deviation across
+replications divided by the square root of their number. In nested representation-learning studies,
+current losses are first averaged within each independent historical realization and uncertainty is
+computed across those historical realizations. In the distinct-pool study, current losses are first aver-
+aged within each independently generated pool and uncertainty is computed across pools. Error bars
+in the appendix figures are 1.96 MC SE. Inner current draws are therefore not treated as additional
+independent outer replications.
+E.2 CONTROLLED MECHANISM STUDIES
+Effective information and policy risk. The experiment behind Figure 2(a) uses target fea-
+tures X = (3, 2, −1), constant nuisance feature W = 1, target center θ0 = 0, nuisance cen-
+ter a0 = log(3/2), and nc = n trusted labels with feature one. The judge probability is 0.6
+at every comparison type. The evaluation policy has feature gap two and temperature one, so
+F (θ) = log(1 + e2θ ) up to an additive constant and G0 = 1. Every allocation has coordinate
+27
+floor 0.05. NAOD, Target-info, and Random share the same correctly specified joint model and
+projected one-step estimator and differ only in acquisition. Each method–budget pair uses 6,000
+independent datasets, and Φκ is evaluated at the realized integer allocation.
+Table 3: Effective-information experiment underlying Figure 2(a). Each row uses 6,000 inde-
+pendent repetitions. Φ is evaluated using the realized integer counts.
+n Design Φ Mean nDF MC SE
+240 NAOD 0.426 0.430 0.008
+240 Target-info 1.139 1.164 0.021
+240 Random 0.530 0.527 0.010
+960 NAOD 0.426 0.441 0.008
+960 Target-info 1.139 1.161 0.022
+960 Random 0.530 0.518 0.010
+3840 NAOD 0.426 0.426 0.008
+3840 Target-info 1.139 1.105 0.020
+3840 Random 0.530 0.526 0.009
+15360 NAOD 0.426 0.431 0.008
+15360 Target-info 1.139 1.144 0.021
+15360 Random 0.530 0.541 0.010
+Table 3 shows that empirical risks track the information constants across all four budgets. Be-
+cause the likelihood and final estimator are identical across methods, the Target-info gap isolates
+acquisition geometry. Raw target-score variation is valuable only to the extent that it remains distin-
+guishable from nuisance variation. This variance mechanism is separate from the exposure effect in
+equation 5. Under reference weights (0.1, 0.2, 0.7), the probability-residual score balances to zero,
+whereas uniform exposure gives bξ = 2/15.
+Finite-sample representation-learning cost. The experiment behind Figure 2(b) uses two equally
+weighted comparison types with X = (1, −1)⊤, true nuisance direction W0 = (1, 1)⊤, θ0 = 0, and
+a0 = c = log(3/2). Human probabilities are 0.5 and judge probabilities are 0.6. The historical
+sample contains m independent units, each contributing one human and one judge label, with the
+units split equally across the two comparison types. Let ˆhi and ˆji denote the corresponding sample
+means, let s = 1/4, t = 0.24, and set g = 1/2. The historical learner first estimates the rotation
+δraw m = g{(ˆj1 − ˆh1) − (ˆj2 − ˆh2)} 2ct .
+We then set ˆδm = clip(δraw m , −0.5, 0.5) and ˆWm = (1 + ˆδm, 1 − ˆδm)⊤. The current design is
+equally weighted with nc = n. Propagating the historical rotation through the target-influence
+operator gives Φ0 = 50/49 and CP = 25/98, so equation 16 predicts scaled risk Φ0 + (n/m)CP .
+Each setting below uses 6,000 independent historical–current replications.
+Table 4: Representation-learning cost underlying Figure 2(b). Prediction is Φ0 + (n/m)CP .
+“Clip” is the percentage of historical fits for which the bounded rotation is active.
+n m/n Prediction Mean nDF MC SE Clip (%)
+960 1/4 2.041 1.891 0.034 3.1
+960 1 1.276 1.252 0.023 0.0
+960 4 1.084 1.085 0.020 0.0
+3840 1/4 2.041 1.993 0.037 0.0
+3840 1 1.276 1.281 0.024 0.0
+3840 4 1.084 1.116 0.020 0.0
+15360 1/4 2.041 2.046 0.037 0.0
+15360 1 1.276 1.299 0.024 0.0
+15360 4 1.084 1.091 0.020 0.0
+At fixed m/n, the predicted scaled risk is asymptotically constant rather than vanishing with the
+absolute current sample size. The empirical values in Table 4 approach these common levels as
+28
+both samples grow, confirming that representation learning contributes at the same leading order
+as current-sample variance when n/m does not vanish. The largest discrepancy occurs in the only
+setting with nonzero clipping, identifying a finite-sample departure from the local regime rather than
+a different asymptotic mechanism.
+Design-ranking reversal. The experiment behind Figure 2(c) returns to the three-type persistent-
+residual construction with n = nc = 960. For each m/n ∈ {1/4, 1/2, 1, 2}, we generate 300
+independent balanced historical datasets, each containing m independent units with one human and
+one judge label per unit. At each comparison type, clipped human and judge sample means are
+transformed to logits and differenced. The resulting discrepancy vector is normalized to form the
+learned one-dimensional nuisance representation. A historical trusted logistic fit supplies the target
+center and an offset logistic fit supplies the nuisance coefficient. NAOD and Target-info use this
+same learned representation, current budgets, and final estimator.
+Each historical realization generates eight current datasets per design. Losses are first averaged
+within the historical realization, and paired uncertainty is computed across the 300 outer averages.
+Table 5 reports the NAOD-minus-Target-info scaled-risk difference. Positive values favor Target-
+info.
+Table 5: Design-ranking reversal underlying Figure 2(c). Differences are paired over 300 inde-
+pendent historical realizations, each averaging eight current datasets. Intervals are pointwise two-
+sided t299 intervals.
+m/n NAOD–Target-info Outer SE 95% interval
+1/4 +1.588 0.237 [1.122, 2.054]
+1/2 +0.772 0.200 [0.378, 1.165]
+1 −0.039 0.100 [−0.235, 0.157]
+2 −0.446 0.049 [−0.541, −0.350]
+The sign change is the empirical counterpart of equation 17. Representation sensitivity dominates
+when historical information is scarce, the two leading contributions nearly balance around m/n = 1,
+and the oracle acquisition advantage dominates once representation error is sufficiently reduced. Be-
+cause both designs use the same learned nuisance model and final estimator, the reversal is induced
+by how acquisition responds to representation error rather than by a difference in fitted model class.
+E.3 ADDITIONAL ABLATIONS AND DIAGNOSTICS
+The direction of omitted error matters. The representation analysis in Appendix D.1 predicts
+that policy cost depends on how omitted logit error passes through the target-influence operator, not
+on its norm alone. At the zero-center NAOD allocation, let u1 be the unit direction aligned with
+the target-influence row. A near-null direction u2 is obtained by projecting the all-ones vector onto
+the orthogonal complement of u1 and rotating it by π/12 toward u1. At n = 3840, both directions
+receive the same magnitudes ρ ∈ {0, 1, 2, 3, 4, 6, 8}, with true judge logits perturbed by ρuj /√n.
+Each point uses 6,000 independent datasets.
+Figure 3(a) shows that equal error magnitude can produce sharply different policy costs. The aligned
+perturbation follows the predicted quadratic increase, whereas the near-null perturbation remains
+much less consequential. Residual magnitude alone therefore cannot rank acquisition risk. The
+relevant quantity is its policy-weighted target projection through the target-influence operator and
+G0.
+Policy weighting changes which information is useful. To isolate G0, we use target rows
+(3, 0), (2, 0), (−1, 0), (0, 3), (0, 2), (0, −1), constant nuisance feature W = 1, θ0 = 0, and a0 =
+log(3/2). Half of the trusted observations use each coordinate direction, giving Hc = I2/8. The
+evaluation distribution weights two binary-action contexts by 0.8 and 0.2, each with feature gap two,
+so
+F (θ) = 0.8 log(1 + e2θ1 ) + 0.2 log(1 + e2θ2 ), G0 = diag(0.8, 0.2).
+The Unweighted ablation replaces this policy curvature by I2/2 only during acquisition and is eval-
+uated under the same true policy loss. The allocation floor is 0.03, nc = n, and each setting uses
+6,000 repetitions.
+29
+0 1 2 3 4 6 8
+Omitted-direction magnitude ρ
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+Scaled policy risk nDF
+Aligned prediction
+Near-null prediction
+Aligned empirical
+Near-null empirical
+480 1,920 7,680
+Judge labels n
+0.7
+0.8
+0.9
+1.0
+1.1
+1.2
+1.3
+Scaled policy risk nDF
+NAOD prediction
+Target-info prediction
+Random prediction
+Unweighted prediction
+NAOD empirical
+Target-info empirical
+Random empirical
+Unweighted empirical
+(a) Directional omitted-error. (b) Policy anisotropy.
+Figure 3: Controlled diagnostics. (a) Directional omitted-error diagnostic. Dashed curves are
+local predictions from the frozen logit-influence kernel. Solid curves are empirical mean scaled
+policy risks. The two perturbation directions have identical Euclidean magnitudes. (b) Policy-
+anisotropy diagnostic. Dashed curves are information-based predictions. Solid curves are em-
+pirical mean scaled policy risks. The Unweighted rule changes only the acquisition weight and is
+evaluated under the same policy loss. Error bars show 1.96 MC SE over 6,000 independent datasets.
+Figure 3(b) shows that NAOD remains below the Unweighted design across all budgets, even though
+both account for nuisance estimation. The gap therefore isolates policy weighting. Ieff determines
+which target directions remain identifiable after nuisance adjustment, while G0 determines which of
+those directions matter for downstream policy loss. Target-info incurs the additional cost of ignoring
+target–nuisance coupling.
+Nuisance rank separates misspecification from information loss. Using the same two-
+dimensional construction at n = 3840, we vary only the fitted nuisance rank while keeping the
+actual judge probability at 0.6. Underfit uses no nuisance feature, Correct uses the constant fea-
+ture, Overfit adds an unnecessary axis-group contrast, and Saturated uses W = I6. In the saturated
+model, every judge target-score direction lies in the nuisance span.
+Table 6: Nuisance-rank ablation at n = 3840. The Underfit nominal criterion is not a true-risk
+prediction because its fitted model omits the actual judge discrepancy.
+Fitted model r Nominal Φ Mean nDF MC SE
+Underfit 0 0.391 27.562 0.064
+Correct 1 0.686 0.699 0.010
+Overfit 2 0.772 0.764 0.011
+Saturated 6 4.000 4.015 0.059
+Table 6 separates three distinct effects. Underfitting creates omitted-discrepancy bias, so its favor-
+able nominal criterion is misleading. Overfitting remains correctly specified but incurs a variance
+cost from an unnecessary nuisance direction. Saturation is also correctly specified, but the Schur
+complement removes all judge-derived target information because nuisance variation can reproduce
+every judge target-score direction. Nuisance dimension is therefore neither uniformly beneficial nor
+uniformly harmful. Its effect depends on representation adequacy and target–nuisance geometry.
+Distinct finite-pool selection. We generate 24 independent pools, each containing N = 600
+target-feature rows sampled uniformly from [−2, 2]2. We set Wi = 1, θ0 = 0, a0 = log(3/2),
+and use 300 trusted labels with balanced coordinate features and the same 0.8/0.2 policy weighting
+as above. Judge budgets are B ∈ {60, 180, 360}. NAOD and Target-info use the finite-pool relax-
+ation, rounding, and exchange procedure of Algorithm 1 with their respective frozen objectives and
+a common charged seed, while Random samples the remaining IDs without replacement. For each
+pool and budget, 300 independent outcome datasets are generated. Only selected outcomes enter the
+fit, and uncertainty is computed across the 24 pool-level mean losses.
+Table 7 shows that the realized-subset criterion tracks empirical policy loss without requiring the
+rounded subset to approximate a fixed-support fractional allocation. Across the 24 pools, the largest
+30
+Table 7: Distinct finite-pool experiment. Risks are reported in 10−3 units. Nominal risk uses the
+actual selected-subset information. SE is computed across 24 independent pool-level means, each
+averaging 300 current datasets.
+B Design Nominal risk Mean DF Pool SE
+(×10−3) (×10−3) (×10−3)
+60 NAOD 6.108 6.146 0.081
+60 Target-info 6.145 6.181 0.081
+60 Random 8.945 8.851 0.117
+180 NAOD 3.420 3.361 0.053
+180 Target-info 3.430 3.373 0.051
+180 Random 5.287 5.191 0.082
+360 NAOD 2.459 2.376 0.029
+360 Target-info 2.461 2.385 0.030
+360 Random 3.293 3.224 0.046
+NAOD Frank–Wolfe gap is 4.0 × 10−8 and the largest integer certificate is 1.1 × 10−6. The cor-
+responding Target-info maxima are 5.7 × 10−9 and 1.2 × 10−7. These values certify numerical
+optimization of each frozen criterion, not statistical uncertainty.
+As a numerical check, we also compared the projected one-step estimator with a fully converged
+constrained joint likelihood on paired datasets. Their scaled-risk differences decreased with sample
+size and were negligible relative to the acquisition gaps.
+F CHATBOT ARENA EVALUATION
+F.1 DATA, REPRESENTATIONS, AND EXPERIMENTAL PROTOCOL
+Frozen archive and cluster construction. We use the frozen revision of the Chatbot Arena LLM-
+judge archive. The raw archive contains 49,938 rows. After removing non-string or empty text and
+identical-response comparisons, 49,635 usable rows remain in 42,875 connected text clusters. Text
+is Unicode NFKC normalized and whitespace is collapsed. Connected components are formed
+before filtering by transitive exact-text matching on the prompt or either response. Cluster identity
+is the ownership unit for splitting and the capacity unit for acquisition.
+Table 8: Arena cluster partition within each repeated split. Roles are cluster-disjoint. Candidate
+clusters may contain multiple rows, but at most one row from a connected cluster can be acquired.
+Role Clusters Use
+Upstream 8,575 Target representation, nuisance representation, and hu-
+man reference
+Historical initialization 128 Initial target and nuisance estimates
+Policy support 1,024 Policy weighting covariates with no labels
+Current human reservoir 512 Nested trusted budgets H ≤ 512
+Candidate 24,061 Judge acquisition with cluster capacity one
+Test 8,575 Held-out human evaluation
+Table 8 summarizes these role assignments. Upstream, historical initialization, policy support, and
+the human reservoir use one representative row from each assigned cluster. Candidate retains all
+eligible rows subject to cluster capacity one. Test performance is first averaged within connected
+clusters. We use 15 prespecified repeated cluster-level splits. Each split relearns the downstream
+representations and human reference, while all 15 budget combinations within a split share these
+upstream objects.
+Target and nuisance representations. Response features are extracted with Qwen3-Embedding-
+0.6B. The pair representation is the difference between the A and B response embeddings. An
+upstream-fitted whitened PCA reduces this representation to 128 coordinates.
+31
+For each judge, we fit four ridge heads separately to human preferences and to that judge’s hard
+preferences. The leading two-dimensional singular-vector span of the resulting coefficient vectors
+defines the target representation XJ . Policy-weighted residual learning is performed separately. The
+resulting standardized swap-antisymmetric residual score rJ (z) defines the nuisance representation
+WJ (z) = (1, rJ (z))⊤. Thus the target and nuisance representations are learned from upstream
+data and frozen before current acquisition. Table 9 records the frozen numerical configuration used
+across methods.
+Table 9: Frozen Arena configuration. All acquisition methods use the same representation, initial-
+ization, current budgets, and final estimator unless required otherwise by the method definition.
+Component Configuration
+Embedding Qwen3-Embedding-0.6B, last-token pooling, L2 normalization
+Maximum input 2,048 tokens with prompt cap 512
+Base reduction Upstream-fitted whitened PCA, 128 dimensions
+Target representation Judge-specific SVD span, dimension d = 2
+Target-head penalties 32, 128, 512, 2048
+Nuisance representation Intercept and standardized learned residual, dimension r = 2
+Residual learner ExtraTrees, 128 trees, depth 10, min leaf 20, feature fraction 0.5,
+weight clip [0.1, 10]
+Inner residual folds 4
+Human budgets H ∈ {32, 64, 128, 256, 512}
+Judge budgets B ∈ {256, 512, 1024}
+Parameter boxes ∥θ∥∞ ≤ 20, ∥a∥∞ ≤ 10
+Final step size α = 1
+Finite-pool solver Frank–Wolfe cap 180, tolerance 10−5
+Cluster capacity At most one selected comparison per connected cluster
+Feedback and common estimator. Human outcomes are encoded as 1 for A, 0 for B, and 1/2
+for ties. For judge feedback, the archived A/B/tie probabilities are converted to the soft target yJ =
+pA+ 1 2 pT . The logistic quasi-likelihood therefore uses the archived graded preference signal directly.
+A common historical set of 128 comparisons supplies the initial target and nuisance estimates before
+current acquisition. After current trusted feedback and the selected judge feedback are revealed, ev-
+ery acquisition method uses the same unpenalized joint observed-information update and the same
+fixed parameter boxes. Historical initialization rows are not reused in the final score. NAOD and
+Target-info use the same charged feasibility anchors. Their comparison therefore changes the acqui-
+sition criterion while holding the representation, budgets, and final estimator fixed.
+Resource accounting. The varying current resource is (H, B). The 8,575 upstream human–judge
+comparisons used for representation learning and the 128 historical comparisons used for initializa-
+tion are shared across acquisition rules and are not counted in H or B. Policy support contributes
+covariates without labels, while test human outcomes are used only for evaluation.
+F.2 METRICS, BASELINES, AND STATISTICAL ANALYSIS
+Acquisition baselines. Random samples feasible candidate comparisons uniformly. Entropy pri-
+oritizes candidates with high predictive uncertainty. D-opt and PA D-opt use Fisher-information
+acquisition on the common judge-specific target representation, with PA D-opt additionally incor-
+porating the historical initialization as past information. Target-info minimizes the policy-weighted
+target-information criterion without nuisance adjustment. NAOD instead uses effective target infor-
+mation after nuisance adjustment. Initial performs no current update. Human-only updates from the
+common initialization using current trusted feedback without acquired judge outcomes.
+Evaluation endpoints. The primary endpoint is proxy policy regret DF (θref , ˆθ), where θref is
+fitted only from upstream human feedback. We additionally report held-out human cross-entropy
+and tie-aware human choice accuracy. Cross-entropy uses the full predicted probability. For hard
+32
+choice accuracy, we predict A when the fitted preference probability is at least 0.5 and B otherwise.
+Human ties receive half credit.
+Aggregation and paired uncertainty. Test losses are first averaged within connected clusters and
+then equally across clusters. Judges are macro-averaged within each split. For overall results, the
+15 budget combinations are also equally weighted. The repeated split is the inference unit. For
+loss endpoints, paired gain is baseline minus NAOD. For accuracy, paired gain is NAOD minus
+baseline. Positive values therefore favor NAOD throughout. Two-sided 95% Student t intervals
+are computed from the 15 paired split-level differences using t14. Budget and judge intervals are
+pointwise intervals. Relative proxy-regret reduction is 100(1 − RNAOD/Rb), which is a ratio of
+aggregated mean regrets rather than an average of split-specific percentage reductions.
+F.3 COMPLETE RESULTS AND DIAGNOSTICS
+Paired comparisons across methods. The main text reports absolute endpoint means. Table 10
+reports the corresponding paired split-level effects and their uncertainty.
+Table 10: Overall paired Arena comparisons. Positive values favor NAOD. Proxy-regret and
+human-CE gains are in 10−3 units. Accuracy gains are percentage points. Brackets give paired 95%
+t14 intervals across the 15 repeated splits.
+Baseline Proxy-regret gain Human-CE gain Accuracy gain
+Initial +6.870 [3.020, 10.721] +5.308 [1.952, 8.664] +0.448 [0.117, 0.780]
+Human-only +16.259 [8.849, 23.668] +12.981 [7.214, 18.748] +1.426 [0.331, 2.520]
+Random +2.886 [2.455, 3.318] +2.814 [2.388, 3.241] +0.050 [−0.069, 0.169]
+Entropy +11.433 [4.783, 18.083] +8.527 [3.669, 13.385] +1.166 [0.079, 2.252]
+D-opt +0.463 [0.093, 0.833] +0.385 [0.011, 0.759] +0.075 [0.028, 0.121]
+PA D-opt +0.465 [0.095, 0.834] +0.386 [0.013, 0.760] +0.075 [0.029, 0.121]
+Target-info +0.818 [0.348, 1.287] +0.531 [0.211, 0.850] +0.058 [0.015, 0.101]
+Relative to Target-info, the proxy-regret gain is accompanied by lower held-out human cross-entropy
+and higher held-out choice accuracy. The D-opt and PA D-opt differences are smaller but remain
+positive in the overall paired analysis. The smaller accuracy gain is expected because hard choice ac-
+curacy changes only when the predicted preference crosses the 0.5 threshold, whereas cross-entropy
+remains sensitive to probability improvements that preserve the predicted winner. The resulting
+accuracy gain is positive in 12 of 15 repeated splits.
+Budget dependence. Figure 4 reports relative proxy-regret reductions over the complete 5 × 3
+budget grid. Table 11 reports the paired absolute gains and uncertainty for Target-info and D-opt.
+256 512 1,024
+Judge budget B
+32
+64
+128
+256
+512
+Human budget H
+50.1 37.7 17.0
+44.2 36.7 18.9
+34.6 29.9 15.3
+30.5 23.2 8.3
+24.7 21.7 7.4
+(a) Relative to Target-info.
+256 512 1,024
+Judge budget B
+32
+64
+128
+256
+512
+Human budget H
+42.4 27.5 7.4
+36.1 26.6 10.4
+26.9 18.0 4.3
+19.5 9.2 -4.5
+16.4 7.8 -5.6
+(b) Relative to D-opt.
+−5
+0
+25
+50
+%
+Figure 4: Budget dependence on Chatbot Arena. NAOD relative reduction in mean proxy policy
+regret across the complete 5 × 3 Arena budget grid. Positive values favor NAOD. Panel (a) compares
+against Target-info and panel (b) against D-opt. Cell values are ratios of macro-averaged mean
+regrets rather than averages of split-specific percentage reductions.
+33
+Table 11: Paired proxy-regret gains across the Arena budget grid. Entries are baseline-minus-
+NAOD gains in 10−3 units with pointwise paired 95% t14 intervals.
+H B Target-info–NAOD D-opt–NAOD
+32 256 +2.103 [0.263, 3.944] +1.543 [0.612, 2.474]
+32 512 +1.141 [0.447, 1.835] +0.715 [0.138, 1.291]
+32 1024 +0.408 [0.143, 0.673] +0.160 [−0.192, 0.512]
+64 256 +1.731 [0.507, 2.955] +1.234 [0.359, 2.109]
+64 512 +1.123 [0.476, 1.770] +0.703 [0.125, 1.281]
+64 1024 +0.471 [0.184, 0.758] +0.234 [−0.119, 0.587]
+128 256 +1.172 [0.205, 2.138] +0.814 [0.062, 1.565]
+128 512 +0.843 [0.071, 1.615] +0.434 [−0.117, 0.986]
+128 1024 +0.367 [−0.044, 0.778] +0.092 [−0.303, 0.487]
+256 256 +0.844 [0.211, 1.477] +0.466 [0.008, 0.924]
+256 512 +0.553 [0.221, 0.885] +0.186 [−0.222, 0.594]
+256 1024 +0.176 [−0.044, 0.396] −0.084 [−0.405, 0.238]
+512 256 +0.664 [0.203, 1.124] +0.395 [0.001, 0.790]
+512 512 +0.515 [0.199, 0.831] +0.157 [−0.186, 0.500]
+512 1024 +0.155 [−0.044, 0.354] −0.103 [−0.369, 0.162]
+The Target-info mean comparison favors NAOD in all 15 budget cells, with 12 pointwise paired
+intervals entirely above zero. At every fixed human budget, the relative gain narrows as the judge
+budget increases. The pattern is not determined by H/B alone. Along H/B = 1/8, the relative
+reductions are 50.1%, 36.7%, and 15.3% for (H, B) = (32, 256), (64, 512), (128, 1024). Selection
+overlap increases from 0.446 to 0.505 to 0.568 over the same sequence. Absolute information scale
+and finite-pool geometry therefore matter in addition to the human-to-judge budget ratio.
+The D-opt gap narrows more sharply at large judge budgets. At (256, 1024) and (512, 1024), the
+mean difference changes sign, while both paired intervals include zero. The separation from D-opt
+is therefore budget dependent rather than uniform across the grid.
+Judge-level target–nuisance coupling. Figure 5 summarizes the judge-level association between
+Target-info coupling and realized policy gain, while Table 12 reports the corresponding coupling
+values and paired policy gains with pointwise 95% intervals.
+0.5 0.6 0.7 0.8 0.9
+Target-info coupling ρ2
+0
+1
+2
+3
+4
+Target-info − NAOD
+proxy-regret gain (×10−3)
+ Spearman rs = 0.576
+Figure 5: Judge-level coupling and realized acquisition gain. The horizontal axis is Target-info
+target–nuisance coupling ρ2 and the vertical axis is the Target-info-minus-NAOD proxy-regret gain
+in 10−3 units. Each point represents one judge after averaging over the 15 budget combinations
+and 15 repeated cluster-level splits. The Spearman rank correlation is rs = 0.576. Positive vertical
+values favor NAOD.
+Mean policy gain is positive for 15 of the 17 judges. The largest gains occur for Meta-Llama-3-
+8B and the two dolphin judges, whose Target-info coupling values all exceed 0.95. By contrast,
+Meta-Llama-3-70B-Instruct has strong residual predictability but substantially weaker coupling and
+34
+Table 12: Judge-level coupling and policy gain. ρ2 T is the squared target–nuisance coupling under
+Target-info. Policy gain is Target-info minus NAOD in 10−3 units with pointwise paired 95% t14
+intervals.
+Judge ρ2 T Policy gain
+Athene-70B 0.570 +0.428 [−0.290, 1.145]
+dolphin-2.1-mistral-7b 0.956 +2.063 [1.076, 3.049]
+dolphin-2.5-mixtral-8x7b 0.960 +2.819 [1.248, 4.390]
+Hermes-3-Llama-3.1-70B 0.610 +0.366 [−0.305, 1.038]
+Meta-Llama-3-70B-Instruct 0.459 −0.037 [−0.358, 0.285]
+Meta-Llama-3-8B-Instruct 0.716 +0.733 [0.069, 1.397]
+Meta-Llama-3-8B 0.958 +4.024 [1.184, 6.865]
+Mistral-7B-Instruct-v0.1 0.713 +0.096 [−0.035, 0.227]
+Mistral-7B-Instruct-v0.2 0.666 +0.491 [0.129, 0.854]
+Mistral-7B-OpenOrca 0.646 +0.067 [−0.151, 0.285]
+Mixtral-8x7B-Instruct-v0.1 0.604 +0.749 [0.332, 1.166]
+OpenHermes-2-Mistral-7B 0.676 +0.194 [−0.141, 0.529]
+OpenHermes-2.5-Mistral-7B 0.611 +0.531 [0.153, 0.909]
+Qwen2-72B-Instruct 0.551 +0.211 [−0.252, 0.673]
+StableBeluga-7B 0.915 +0.873 [0.234, 1.511]
+Starling-LM-7B-alpha 0.646 +0.391 [0.045, 0.736]
+zephyr-7b-beta 0.647 −0.099 [−0.283, 0.084]
+essentially no policy gain. This contrast separates residual learnability from target–nuisance inter-
+ference. The Spearman association in Figure 5 summarizes this judge-level relationship.
+Across all budget and split designs, mean squared coupling decreases from 0.700 under Target-info
+to 0.290 under NAOD. The mean selected-set overlap is 0.521. NAOD therefore changes which
+comparisons are acquired in a direction that reduces target–nuisance coupling rather than applying
+a different estimator to essentially the same selected set.
+Representation and numerical diagnostics. All 255 = 15 × 17 split-by-judge nuisance fits
+achieve positive out-of-fold soft-label cross-entropy gain, with mean gain 0.0370. The learned nui-
+sance representation therefore captures systematic judge residual structure across the full evaluation.
+The audit finds no budget, duplicate-ID, duplicate-cluster, out-of-pool, projection, or design failures
+in 22,950 acquisition arrays. Across 7,650 NAOD and Target-info designs, the maximum Frank–
+Wolfe gap is 8.62 × 10−8 and the maximum integer certificate is 6.01 × 10−7, indicating that the
+observed acquisition differences are not explained by unresolved selection optimization.
+35
