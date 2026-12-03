@@ -1,0 +1,24 @@
+\section{Stage Caps and Backend Allocation}\label{app:caps}
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Stage & Units & Planned & Cap \\
+\midrule
+A & 5 & 60 & 80 \\
+B & 25 & 300 & 360 \\
+C1 & 70 & 840 & 900 \\
+C2 & 427 & 5{,}124 & 5{,}400 \\
+D & 120 & 1{,}440 & 1{,}560 \\
+\midrule
+Total & 527 + 120 & 7{,}764 & 8{,}240 \\
+\bottomrule
+\end{tabular}
+\caption{Stages and hard call caps.}
+\end{table}
+Backend caps after the dated reallocation, with the same total: 2{,}640 for \texttt{gpt-6-luna}, 3{,}010 for \texttt{deepseek-flash} and 2{,}590 for Qwen2.5-3B-Instruct.
+
+\section{Reproducibility}
+The runner, frozen-policy file, prompt hashes, analysis code and run manifest are in the project repository.
+Policies are serialised as plain data and verified against a recorded SHA-256 before use.
+Secondary analyses run only after the primary analysis, from a script whose hash is recorded in the protocol.

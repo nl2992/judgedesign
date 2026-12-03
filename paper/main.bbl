@@ -1,0 +1,95 @@
+\begin{thebibliography}{14}
+\providecommand{\natexlab}[1]{#1}
+
+\bibitem[{Angelopoulos et~al.(2025)Angelopoulos, Eisenstein, Berant, Agarwal,
+  and Fisch}]{angelopoulos2025costoptimal}
+Anastasios~N. Angelopoulos, Jacob Eisenstein, Jonathan Berant, Alekh Agarwal,
+  and Adam Fisch. 2025.
+\newblock Cost-optimal active {AI} model evaluation.
+\newblock ArXiv:2506.07949.
+
+\bibitem[{Ao et~al.(2026)Ao, Chen, Gao, Li, and Simchi-Levi}]{ao2026service}
+Ruicheng Ao, Hongyu Chen, Siyang Gao, Hanwei Li, and David Simchi-Levi. 2026.
+\newblock Designing service systems from textual evidence.
+\newblock ArXiv:2601.21471.
+
+\bibitem[{Brawand et~al.(2026)Brawand, Leclerc, Ngo, Peterson, Vishwanath,
+  Alhussein, and Wellner}]{brawand2026ampi}
+Nicholas~Peter Brawand, Nima Leclerc, Ant Ngo, Matthew Peterson, Sriram
+  Vishwanath, Laith Alhussein, and Ben Wellner. 2026.
+\newblock Active multiple-prediction-powered inference.
+\newblock ArXiv:2605.08429.
+
+\bibitem[{Cai et~al.(2026)Cai, Fan, Chen, and Du}]{cai2026dial}
+Zesheng Cai, Yingqi Fan, Sichang Chen, and Jin-Hong Du. 2026.
+\newblock {DIAL}: Position-debiased {LLM} judges with adaptive human preference
+  calibration.
+\newblock ArXiv:2609.31215.
+
+\bibitem[{Feng et~al.(2026)Feng, Meng, Qu, Zhang, Liu, and
+  Wu}]{feng2026secondorder}
+Pengbin Feng, Chunlei Meng, Daozheng Qu, Zhilin Zhang, Haoran Liu, and Jiekai
+  Wu. 2026.
+\newblock Second-order response laws for {LLM} judges: From prompt stability to
+  decision quality.
+\newblock ArXiv:2608.16253, under review.
+
+\bibitem[{Khosravi and Huo(2026)}]{khosravi2026which}
+Hamed Khosravi and Xiaoming Huo. 2026.
+\newblock Which {LLM} for which work? budgeted model allocation under uncertain
+  evaluation.
+\newblock ArXiv:2608.29560.
+
+\bibitem[{Messing(2026)}]{messing2026hidden}
+Solomon Messing. 2026.
+\newblock Hidden measurement error in {LLM} pipelines distorts annotation,
+  evaluation, and benchmarking.
+\newblock ArXiv:2604.11581.
+
+\bibitem[{Norman et~al.(2026)Norman, Rivera, and
+  Hughes}]{norman2026reliability}
+Justin~D. Norman, Michael~U. Rivera, and D.~Alex Hughes. 2026.
+\newblock Reliability without validity: A systematic, large-scale evaluation of
+  {LLM}-as-a-judge models across agreement, consistency, and bias.
+\newblock ArXiv:2606.19544.
+
+\bibitem[{Saha et~al.(2026)Saha, Wagde, and Kveton}]{saha2026budget}
+Aadirupa Saha, Aniket Wagde, and Branislav Kveton. 2026.
+\newblock {LLM}-as-judge on a budget.
+\newblock In \emph{Proceedings of the International Conference on Artificial
+  Intelligence and Statistics}, volume 300 of \emph{PMLR}.
+
+\bibitem[{Tan et~al.(2025)Tan, Zhuang, Montgomery, Tang, Cuadron, Wang, Popa,
+  and Stoica}]{tan2025judgebench}
+Sijun Tan, Siyuan Zhuang, Kyle Montgomery, William~Y. Tang, Alejandro Cuadron,
+  Chenguang Wang, Raluca~Ada Popa, and Ion Stoica. 2025.
+\newblock {JudgeBench}: A benchmark for evaluating {LLM}-based judges.
+\newblock In \emph{International Conference on Learning Representations}.
+\newblock ArXiv:2410.12784.
+
+\bibitem[{Vardasbi et~al.(2025)Vardasbi, Penha, Hauff, and
+  Bouchard}]{vardasbi2025adaptive}
+Ali Vardasbi, Gustavo Penha, Claudia Hauff, and Hugues Bouchard. 2025.
+\newblock Adaptive repetition for mitigating position bias in {LLM}-based
+  ranking.
+\newblock ArXiv:2507.17788.
+
+\bibitem[{Zhu et~al.(2026{\natexlab{a}})Zhu, Xie, and Rao}]{zhu2026stopping}
+Bin Zhu, Yi~Xie, and Yanghui Rao. 2026{\natexlab{a}}.
+\newblock Stopping and routing {LLM} judge panels.
+\newblock ArXiv:2608.19802.
+
+\bibitem[{Zhu et~al.(2026{\natexlab{b}})Zhu, Tieleman, Bukhtiyarov, and
+  Chen}]{zhu2026cyclicjudge}
+Ziyi Zhu, Olivier Tieleman, Alexey Bukhtiyarov, and Jinghong Chen.
+  2026{\natexlab{b}}.
+\newblock {CyclicJudge}: Mitigating judge bias efficiently in {LLM}-based
+  evaluation.
+\newblock ArXiv:2603.01865.
+
+\bibitem[{Zrnic and Cand{\`e}s(2024)}]{zrnic2024active}
+Tijana Zrnic and Emmanuel~J. Cand{\`e}s. 2024.
+\newblock Active statistical inference.
+\newblock ArXiv:2403.03208.
+
+\end{thebibliography}
