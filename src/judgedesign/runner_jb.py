@@ -6,7 +6,7 @@ import numpy as np
 from judgedesign.methods import jb
 
 STAGES = {"A": 80, "B": 360, "C1": 900, "C2": 5400, "D": 1560}      # protocol section 6 caps
-BACKEND_CAPS = (2747, 2747, 2746)                                    # sum 8,240
+BACKEND_CAPS = (2640, 3010, 2590)                                    # sum 8,240 (reallocated 2026-12-03, protocol 14.16; was 2747/2747/2746)
 MAX_TRIES = 2     # protocol: retry once
 
 

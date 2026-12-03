@@ -144,10 +144,12 @@ def _manifest(out, stub, amend=None):
     if not path.exists():
         path.write_text(json.dumps(dict(cur, created=__import__("time").strftime("%Y-%m-%d %H:%M:%S")), indent=1)); return
     old = json.loads(path.read_text())
-    if amend and old["code"] != cur["code"] and old["stub"] == cur["stub"] and old["caps"] == cur["caps"] and old["backend_caps"] == cur["backend_caps"]:
+    same_total = sum(old["backend_caps"]) == sum(cur["backend_caps"])          # a reallocation among backends keeps the total
+    if amend and (old["code"] != cur["code"] or old["backend_caps"] != cur["backend_caps"]) and old["stub"] == cur["stub"] and old["caps"] == cur["caps"] and same_total:
         old.setdefault("amendments", []).append(dict(time=__import__("time").strftime("%Y-%m-%d %H:%M:%S"), reason=amend, changed=[f for f in cur["code"] if cur["code"][f] != old["code"].get(f)],
                                                       old_code=old["code"], new_code=cur["code"]))
-        old["code"] = cur["code"]; old["judges"] = cur["judges"]; path.write_text(json.dumps(old, indent=1))
+        old["amendments"][-1].update(old_backend_caps=old["backend_caps"], new_backend_caps=cur["backend_caps"])
+        old["code"] = cur["code"]; old["judges"] = cur["judges"]; old["backend_caps"] = cur["backend_caps"]; path.write_text(json.dumps(old, indent=1))
     if old["code"] != cur["code"] or old["stub"] != cur["stub"] or old["caps"] != cur["caps"] or old["backend_caps"] != cur["backend_caps"]:
         raise SystemExit("REFUSED: code, prompts, caps or mode changed since the first call (see manifest.json). Start a new run directory or revert.")
     if old["protocol"] != cur["protocol"]:
