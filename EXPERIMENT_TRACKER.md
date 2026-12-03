@@ -9,3 +9,4 @@ Smoke result: Synthetic dense panel (SMOKE ONLY), 20 seeds x 600 test pairs, no 
 Note 2026-12-02: S0's 'M_intervention_aware' is label-free (variance-only D-study greedy); treat it as a Messing-style comparator. No claim from S0.
 
 | D1 | DIAL-v1 real-data test of C5 (CPU, 100 splits, b=2/4/8) | real data, exploratory | done: both tests failed | artifacts/tables/dial_v1_primary.json |
+| J1 | JB-v2 JudgeBench objective-label panel with own calls (supersedes JB-v1) | real, LLM | DRAFT protocol v2, not frozen, 0 calls | docs/protocol_judgebench_v2.md |
