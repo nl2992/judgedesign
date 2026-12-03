@@ -1,4 +1,4 @@
-You are the same skeptical but fair ARR/ACL reviewer as in round 1 (you gave 5/10, not ready). Round 1 weaknesses: (1) inference guarantee overstated, (2) "best label-free" overclaim, (3) decision rule null/margin unclear, (4) thin SYNTHETIC evidence, (5) incomplete cost comparison and P6 comparator, (6) auditability of preregistration and DIAL pilot. Authors then revised main.tex and added appendix tables (claim map, inference algorithm, splits and seeds, prompts, backends). Live results remain intentionally absent (preregistered, blinded).
+You are the same skeptical but fair ARR/ACL reviewer as in round 1 (you gave 5/10, not ready). Round 1 weaknesses: (1) inference guarantee overstated, (2) "best label-free" overclaim, (3) decision rule null/margin unclear, (4) thin SYNTHETIC evidence, (5) incomplete cost comparison and P6 comparator, (6) auditability of preregistration and DIAL pilot. Authors then revised main.tex and added appendix tables (claim map, inference algorithm, splits and seeds, prompts, backends) and SYNTHETIC stress tests (clusters, heavy shared error, missing picks, drift). Live results remain intentionally absent (preregistered, blinded).
 Re-review the revised paper below. Return: score /10 and verdict {ready, almost, not ready}; which round-1 points are resolved vs still open; top 5 remaining weaknesses with concrete fixes; HKUSTDial scores (Higher, Faster, Stronger, Cheaper, Broader, 1-10). Realistic but not harsh; credit fixes.
 === main.tex ===
 % ACL 2027 draft (anonymous, ARR review mode). Live JudgeBench results are NOT in this draft: see RESULTS_TODO.md.
@@ -179,6 +179,10 @@ With a paired SD of $0.27$ (the smallest we measured on DIAL data) the standard 
 With an SD of $0.36$ it is $5.4$ points, and with $0.49$ it is $7.3$ points.
 At a true gain of exactly $\delta=3$ points, superiority has probability at most $0.50$ by construction, because it requires an estimate of at least $3$.
 The full-procedure cross-fitting simulation (200 replicates, three scenarios) declared no superiority in the null scenario (0 of 200; a 95\% upper bound of about 1.5\%) and found a large anchor advantage 81\% of the time when one cell is strong. The 64\% quoted above is for the final sample-splitting design (100/427, 300 replicates) in the same strong-cell scenario; Monte Carlo error on these rates is a few points.
+We also stress-tested the final 100/427 design (SYNTHETIC; 150 replicates per cell, so coverage has a Monte Carlo SE of about 2 points; Appendix~\ref{app:stress}).
+Under groups of four items sharing a difficulty shift, a heavier shared item error, 15\% missing picks and a train-to-test drop in accuracy, coverage of the conditional truth stayed between 0.89 and 0.97 and no run declared superiority when the conditional truth was non-positive.
+A cluster bootstrap and the unit bootstrap gave nearly the same standard errors, because the accuracy difference between two policies cancels most of a shared item effect.
+Power fell from 0.69 to 0.61 under heavy missingness when one cell is strong (S2) and was 0.37 to 0.45 in the heterogeneous scenario (S1).
 The realistic reading is that for paired SDs of 0.27 to 0.49 the test screens for gains of about 4 to 7 points over the two label-free comparators.
 A gain near 3 points is detected roughly a quarter to a third of the time, and the most frequent outcome in a weak-gain world is ``inconclusive''.
 
@@ -287,3 +291,28 @@ The runner, frozen-policy file, prompt hashes, analysis code and run manifest ar
 Policies are serialised as plain data and verified against a recorded SHA-256 before use.
 Secondary analyses run only after the primary analysis, from a script whose hash is recorded in the protocol.
 An archival copy of the protocol, manifest, frozen policies and call log will be deposited before submission.
+
+\section{Stress Tests (SYNTHETIC)}\label{app:stress}
+Generator as in the main simulations (shared item error, judge-by-item and rubric-by-item noise, position bias) with one change per row: \emph{cluster} = groups of 4 items share a difficulty shift (SD 1.2); \emph{heavy} = shared item SD 1.6 instead of 0.9; \emph{missing} = 15\% instead of 2\% missing picks; \emph{drift} = test-item base logit lowered by 0.5.
+Scenarios S1 (heterogeneous judges) and S2 (one strong cell). 150 replicates, 100 training units with 60 anchors, 427 test units, conditional truth from a 6{,}000-unit independent panel of the same generator. Coverage is of the conditional truth for A$^\ast$ minus P2 / minus P4 (95\% nominal); P(sup) is the probability of declaring superiority; the unit-level bootstrap is shown.
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llccc}
+\toprule
+Scen. & Stress & Cov. P2/P4 & P(sup) & SE (pp) \\
+\midrule
+S1 & none & .95/.93 & .43 & 1.9 \\
+S1 & cluster & .96/.92 & .41 & 1.9 \\
+S1 & heavy & .93/.93 & .43 & 1.8 \\
+S1 & missing & .96/.95 & .37 & 2.1 \\
+S1 & drift & .95/.93 & .45 & 2.0 \\
+S2 & none & .96/.93 & .69 & 2.0 \\
+S2 & cluster & .94/.89 & .79 & 2.0 \\
+S2 & heavy & .95/.91 & .73 & 2.0 \\
+S2 & missing & .95/.97 & .61 & 2.2 \\
+S2 & drift & .93/.94 & .73 & 2.1 \\
+\bottomrule
+\end{tabular}
+\caption{SYNTHETIC stress tests of the sample-splitting design.}
+\end{table}
+No replicate declared superiority when the conditional truth was non-positive. The cluster bootstrap (resampling item groups) gave coverage within 0.01 of the unit bootstrap in every row. The lowest coverage (0.89, S2 with clusters, versus P4) is about two Monte Carlo standard errors below nominal. Small strata are not simulated separately; they enter through the stratified bootstrap, and the 17 sources have 16 to 116 units.

@@ -143,7 +143,7 @@ Sample splitting met the validity criteria (false superiority 0 to 0.3\%, covera
 
 \section{Preregistered Protocol on JudgeBench}\label{sec:protocol}
 \paragraph{Hypothesis and rules.}
-Let $\Delta_2$ and $\Delta_4$ be the true accuracy differences of A$^\ast$ over P2 and P4 at $b=4$. The null is $\max(\Delta_2,\Delta_4)\le 0$ against the alternative that both are positive, tested as an intersection-union one-sided test at 2.5\% (the larger of the two bootstrap $p$-values) with no multiplicity adjustment.
+Let $\Delta_2$ and $\Delta_4$ be the true accuracy differences of A$^\ast$ over P2 and P4 at $b=4$. The null is $\min(\Delta_2,\Delta_4)\le 0$ (at least one gain is non-positive) against the alternative that both are positive, tested as an intersection-union one-sided test at 2.5\% (the larger of the two bootstrap $p$-values) with no multiplicity adjustment.
 The smallest effect of interest is $\delta=3$ points of accuracy.
 \emph{Superior}: $p\le 2.5\%$ and the smaller point estimate is at least $\delta$. This is evidence of a positive gain whose observed size reaches $\delta$; it is not a test that the true gain exceeds $\delta$.
 \emph{Futile}: not superior and the one-sided 97.5\% upper bound is below $\delta$ against either comparator.
