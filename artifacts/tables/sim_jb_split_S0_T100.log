@@ -1,0 +1,44 @@
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+{
+ "scenario": "S0",
+ "reps": 300,
+ "train": 100,
+ "test": 427,
+ "mean_conditional_truth_pp": {
+  "i_P2": -0.2099444444444445,
+  "i_P4": -0.1754722222222221,
+  "ii": 2.0906607268518522
+ },
+ "sd_conditional_truth_pp": {
+  "i_P2": 1.030428801728726,
+  "i_P4": 1.013927552915754,
+  "ii": 0.9573698609704137
+ },
+ "mean_se_pp": {
+  "i_P2": 2.0902682605583056,
+  "i_P4": 2.0346099311164534,
+  "ii": 1.3176743965244482
+ },
+ "coverage_of_conditional_truth_95": {
+  "i_P2": 0.9266666666666666,
+  "i_P4": 0.9366666666666666,
+  "ii": 0.94
+ },
+ "P_superior": {
+  "i": 0.0,
+  "ii": 0.16666666666666666
+ },
+ "P_superior_i_when_conditional_truth_not_positive": 0.0,
+ "P_futile": {
+  "i": 0.5,
+  "ii": 0.16
+ },
+ "outcome_rates": {
+  "O1": 0.0,
+  "O2": 0.0,
+  "O3": 0.06,
+  "O4": 0.94
+ },
+ "share_P5": 0.38
+}

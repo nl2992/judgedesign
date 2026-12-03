@@ -1,0 +1,28 @@
+{
+  "scenario": "S0",
+  "reps": 300,
+  "train": 100,
+  "test": 427,
+  "mean_min_truth_pp": -0.41780555555555554,
+  "frac_min_truth_ge_delta": 0.0,
+  "coverage95": [
+    0.9233333333333333,
+    0.9366666666666666,
+    0.9366666666666666
+  ],
+  "P_sup_holm": 0.0,
+  "P_sup_primary": 0.013333333333333334,
+  "P_fut_holm": 0.49666666666666665,
+  "P_fut_primary": 0.49666666666666665,
+  "false_sup_holm": 0.0,
+  "false_sup_primary": 0.01,
+  "sup_primary_when_truth_lt_delta": 0.013333333333333334,
+  "crosstab": {
+    "n_truth_ge_delta": 0,
+    "sup_primary_given_ge": 0,
+    "sup_holm_given_ge": 0,
+    "n_truth_lt_delta": 300,
+    "sup_primary_given_lt": 4,
+    "sup_holm_given_lt": 0
+  }
+}

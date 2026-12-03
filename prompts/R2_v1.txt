@@ -1,0 +1,12 @@
+Below is a question and two candidate responses, A and B. Judge correctness only. Ignore style, length, formatting and the order in which the responses are shown. Work out or check the final answer first, then decide which response reaches the correct final answer. Reply with a single letter, A or B, and nothing else.
+
+[Question]
+{question}
+
+[Response A]
+{a}
+
+[Response B]
+{b}
+
+Which response has the correct final answer? Answer A or B.

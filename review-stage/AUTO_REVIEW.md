@@ -39,3 +39,21 @@ Real dense panel (~300 pairs x order x rubric x judge x replicates), split by pr
 
 ## Claim ratings (reviewer)
 C1 Established. C2 Established (misattributed). C3 Established in principle. C4 Established. C5 Incremental at best; novel only as an unverified combination. C6 Established as principle, incremental as empirical result. C7 Incremental.
+
+
+---
+# ARIS auto-review-loop: JudgeDesign JB-v3 protocol (2026-12-02)
+
+## Round 1
+- Reviewer: Codex `gpt-6.1-terra`, medium effort, read-only, inline bundle (protocol, jb.py, synthetic sim JSONs, v2 review tail). Tone instruction: constructive, benefit of the doubt on negative results.
+- Score: 6/10. Verdict: almost. Stop condition met (score >= 6 and verdict almost); round 2 not needed.
+- Full raw response: `review-stage/JB_V3_REVIEW_terra_medium.md`.
+- Key points: power of 60 to 64% is a limitation not a defect; conditional sample-split estimand is defensible. Defects: P6 comparator integer/matching rule; S0/S1 never run at the actual 100/427 split; bootstrap p-value and target population unspecified; requested cells vs actual calls; edge cases (P0/P4 wording, 2b > 12, infeasible m); outcome wording (DIAL agreement, family-wise futility); runner not built.
+- Actions taken (text/code only, no runs): protocol wording fixes, per-backend caps sum to 8,240, DIAL agreement removed, P4 no-data score -1, ranking capped at 12. Unit tests 6 pass. New section 14 lists items still open before freeze.
+- Not done: 100/427 S0/S1 simulation, bootstrap specification, N=427 power table, runner dry-run.
+- Reviewer backend: codex (CLI), not independent-family attested beyond model name.
+
+## Round 2
+- Reviewer: Codex gpt-6.1-terra, medium. Score 7.5/10, verdict almost (file: JB_V3_REVIEW_R2_terra_medium.md). Max rounds reached (2); stop condition also met.
+- Fixes applied: conditional cross-tab recomputed (S1 105/121, S2 204/231; reviewer's ~88% estimate confirmed), power wording corrected, test (ii) made descriptive, P6 cap, blinding/replacement/population statements (protocol 14.4).
+- Remaining before freeze: runner and synthetic dry-run, D1/D3/D4/D6, edge-case tests, section 12 consistency.

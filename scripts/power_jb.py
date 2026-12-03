@@ -19,7 +19,7 @@ def rates(delta, se):
 
 if __name__ == "__main__":
     print("N sd SE_pp | true effect for 80% power | P(superior) at true 0/3/4/5/6 pp | P(futile) at true 0/1/2 pp")
-    for N in (400, 527):
+    for N in (427, 527):
         for sd in (0.27, 0.36, 0.49):
             se = sd / np.sqrt(N)
             mde = next((d for d in np.arange(0, .2, .0005) if rates(d, se)[0] >= .8), float("nan"))

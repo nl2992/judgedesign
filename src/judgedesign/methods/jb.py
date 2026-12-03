@@ -6,7 +6,6 @@ A prediction is p1 in {0, 0.5, 1}: probability of predicting class 1 (0.5 = tie 
 Credit of a prediction against label y is p1 if y == 1 else 1 - p1. All tie-breaks pick the lowest index.
 """
 import numpy as np
-from sklearn.linear_model import LogisticRegression
 
 NC, NK = 12, 6
 
@@ -28,7 +27,7 @@ def credit(p1, y):
 def greedy_rank(Pa, ya, size):
     """Forward selection of `size` distinct cells maximising anchor credit of the majority vote."""
     chosen = []
-    for _ in range(size):
+    for _ in range(min(size, NC)):
         best, bc = -1.0, None
         for c in range(NC):
             if c in chosen:
@@ -50,6 +49,7 @@ def _feats(P, cells):
 def fit_stacker(Pa, ya, cells):
     if len(np.unique(ya)) < 2:
         return lambda P: predict_majority(P, cells)
+    from sklearn.linear_model import LogisticRegression
     clf = LogisticRegression(C=1.0, max_iter=1000).fit(_feats(Pa, cells), ya)
 
     def f(P):
@@ -67,7 +67,7 @@ def p4_cells(Pu, b):
     for k in range(NK):
         a, c = Pu[:, 2 * k], Pu[:, 2 * k + 1]
         ok = (a >= 0) & (c >= 0)
-        cons.append((a[ok] == c[ok]).mean() if ok.any() else 0.0)
+        cons.append((a[ok] == c[ok]).mean() if ok.any() else -1.0)
     top = sorted(range(NK), key=lambda k: (-cons[k], k))[: max(b // 2, 1)]
     return [2 * k + o for k in top for o in (0, 1)]
 
@@ -114,6 +114,11 @@ def choose_m(Pa, ranking, b):
     return best
 
 
+def m_feasible(Pa, ranking, m, b):
+    """True if P6 with threshold m meets the mean-anchor-budget constraint (mean calls <= b). choose_m falls back to m = 1 when none does."""
+    return bool(sequential(Pa, ranking, m, b)[1].mean() <= b)
+
+
 def fit_predict(Pa, ya, Pu, Ptest, test_idx, b, rng, budgets=()):
     """Build every policy from training data (anchors Pa, ya; unlabelled Pu) and predict Ptest.
     Returns {name: (p1, mean_calls)}; also 'ASTAR_b<k>' for each extra budget in `budgets`."""
@@ -141,4 +146,52 @@ def fit_predict(Pa, ya, Pu, Ptest, test_idx, b, rng, budgets=()):
     m = choose_m(Pa, rank, b)
     p6, c6 = sequential(Ptest, rank, m, b)
     res["P6"] = (p6, c6)  # per-unit calls kept
+    return res
+
+
+# ---- freeze / apply: policies as plain data, fixed before any test call ----
+def _stacker_params(Pa, ya, cells):
+    if len(np.unique(ya)) < 2:
+        return None
+    from sklearn.linear_model import LogisticRegression
+    clf = LogisticRegression(C=1.0, max_iter=1000).fit(_feats(Pa, cells), ya)
+    return dict(coef=clf.coef_[0].tolist(), intercept=float(clf.intercept_[0]))
+
+
+def _stack_predict(P, cells, sp):
+    if sp is None:
+        return predict_majority(P, cells)
+    z = _feats(P, cells) @ np.array(sp["coef"]) + sp["intercept"]
+    pr = 1.0 / (1.0 + np.exp(-z))
+    return np.where(pr > 0.5, 1.0, np.where(pr < 0.5, 0.0, 0.5))
+
+
+def freeze(Pa, ya, Pu, b, rng, budgets=(2, 3, 4, 5)):
+    """Everything fitted from training data (labelled anchors Pa, ya; unlabelled Pu), JSON-serialisable."""
+    sc = [credit(predict_majority(Pa, [2 * k, 2 * k + 1]), ya).mean() for k in range(NK)]
+    kb = int(np.argmax(sc))
+    typ = choose_astar(Pa, ya, b, rng)
+    rank = greedy_rank(Pa, ya, 2 * b)
+    fz = dict(b=b, kb=kb, p4=p4_cells(Pu, b), rank=[int(c) for c in rank], typ=typ,
+              p5=_stacker_params(Pa, ya, rank[:b]), m=int(choose_m(Pa, rank, b)), budgets=list(budgets),
+              astar_b={str(k): _stacker_params(Pa, ya, rank[:k]) for k in budgets})
+    fz["p4"] = [int(c) for c in fz["p4"]]
+    fz["m_feasible"] = m_feasible(Pa, rank, fz["m"], b)       # False: no m met the budget, m = 1 fallback is reported as infeasible
+    return fz
+
+
+def apply_frozen(fz, Ptest, test_idx):
+    b, rank = fz["b"], fz["rank"]
+    res = {"P0": (predict_majority(Ptest, [2 * fz["kb"]]), 1.0),
+           "P1": (predict_majority(Ptest, [2 * fz["kb"], 2 * fz["kb"] + 1]), 2.0)}
+    res["P2"] = (np.array([predict_majority(Ptest[i:i + 1], p2_cells(int(g), b))[0] for i, g in enumerate(test_idx)]), float(2 * max(b // 2, 1)))
+    res["P4"] = (predict_majority(Ptest, fz["p4"]), float(2 * max(b // 2, 1)))
+    res["P3"] = (predict_majority(Ptest, rank[:b]), float(b))
+    res["P5"] = (_stack_predict(Ptest, rank[:b], fz["p5"]), float(b))
+    res["ASTAR"] = res[fz["typ"]]; res["ASTAR_type"] = fz["typ"]
+    for k in fz["budgets"]:
+        rk = rank[:k]
+        res[f"ASTAR_b{k}"] = ((predict_majority(Ptest, rk) if fz["typ"] == "P3" else _stack_predict(Ptest, rk, fz["astar_b"][str(k)])), float(k))
+    p6, c6 = sequential(Ptest, rank, fz["m"], b)
+    res["P6"] = (p6, c6)
     return res

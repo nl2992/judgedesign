@@ -1,0 +1,12 @@
+Below is a question and two candidate responses, A and B. Decide which response is correct. Answer with a single letter, A or B, and nothing else.
+
+[Question]
+{question}
+
+[Response A]
+{a}
+
+[Response B]
+{b}
+
+Which response is correct? Answer A or B.

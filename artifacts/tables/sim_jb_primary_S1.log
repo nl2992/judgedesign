@@ -1,0 +1,60 @@
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_primary.py:38: RuntimeWarning: invalid value encountered in divide
+  p = norm.sf(est / se); pi = max(p[0], p[1]); est_i = min(est[0], est[1])
+{
+ "scenario": "S1",
+ "reps": 300,
+ "train": 100,
+ "test": 427,
+ "mean_min_truth_pp": 2.013638888888889,
+ "frac_min_truth_ge_delta": 0.4033333333333333,
+ "coverage95": [
+  0.96,
+  0.9266666666666666,
+  0.9266666666666666
+ ],
+ "P_sup_holm": 0.37333333333333335,
+ "P_sup_primary": 0.38666666666666666,
+ "P_fut_holm": 0.4266666666666667,
+ "P_fut_primary": 0.4266666666666667,
+ "false_sup_holm": 0.0033333333333333335,
+ "false_sup_primary": 0.0033333333333333335,
+ "sup_primary_when_truth_lt_delta": 0.03666666666666667,
+ "crosstab": {
+  "n_truth_ge_delta": 121,
+  "sup_primary_given_ge": 105,
+  "sup_holm_given_ge": 102,
+  "n_truth_lt_delta": 179,
+  "sup_primary_given_lt": 11,
+  "sup_holm_given_lt": 10
+ }
+}
