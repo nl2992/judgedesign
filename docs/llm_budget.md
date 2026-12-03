@@ -46,3 +46,6 @@ Transport-error amendment (protocol 14.15) written; applies from the next stage.
 
 ## Stage C1 complete, freeze, pre-C2 (2026-12-03)
 C1 finished: 861 attempts (cap 900; luna 281, DeepSeek 300, Qwen 280). Cumulative attempts: luna 404, DeepSeek 435, Qwen 400 (1,239). Policies frozen (48716f566b68). Backend caps reallocated to luna 2,640, DeepSeek 3,010, Qwen 2,590 (sum 8,240; protocol 14.16). Projected totals at observed overheads: luna about 2,605, DeepSeek about 2,780, Qwen 2,588; C2 about 5,250 of 5,400; D about 1,480 of 1,560.
+
+## C2 partial run 1 stopped (2026-12-03): DeepSeek HTTP 402
+DeepSeek returned HTTP 402 (payment/balance problem on the account; not fixable by the runner). 10 DeepSeek attempts ended as ERROR (counted), 21 transport errors were retried. C2 attempts at the stop: luna 167, DeepSeek 617 (562 final requests done), Qwen 6; backend totals luna 571, DeepSeek 1,052, Qwen 406. Qwen loaded partly on CPU because another session's jobs held about 7.9 GB of the GPU (slow). Continuing luna alone with `--skip 1 2` (code flag added, amended in manifest) until DeepSeek balance and GPU are available.

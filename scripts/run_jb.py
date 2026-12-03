@@ -221,12 +221,14 @@ def live(a):
     else:
         un, nonce = (test, 0) if a.stage == "C2" else (rep, 1)
     reqs = _reqs(un, nonce, seeds[a.stage])
+    skip = set(a.skip or [])
+    run_reqs = [r for r in reqs if (r[1] // 2) % 3 not in skip]        # --skip lets the other backends proceed while one is blocked (billing, GPU); completeness is still judged on all
     ch = _chats(a.stub); be = BJ.PanelBackend(units, [ch[j] for j in range(3)])
     workers = {0: a.w0, 1: a.w1, 2: a.w2}
     cap = a.max_calls if a.max_calls is not None else R.STAGES[a.stage]
     t = __import__("time").time()
     try:
-        R.run_stage(a.stage, reqs, be, log, max_calls=cap, workers=workers)
+        R.run_stage(a.stage, run_reqs, be, log, max_calls=cap, workers=workers)
         status = "complete" if _complete(log, a.stage, reqs) else "incomplete"
     except R.CapReached as e:
         status = f"CAP REACHED: {e}"
@@ -239,6 +241,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--scenario", default="S2"); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--out", default="artifacts/runs/dry")
     ap.add_argument("--live", action="store_true"); ap.add_argument("--stub", action="store_true"); ap.add_argument("--stage", choices=["plan", "status"] + STAGE_ORDER)
     ap.add_argument("--amend", default=None, help="record a technical amendment (reason text) when code changed since the manifest; caps and mode cannot change")
+    ap.add_argument("--skip", type=int, nargs="*", help="backend ids to leave out of this invocation (0 luna, 1 deepseek, 2 qwen)")
     ap.add_argument("--max-calls", type=int, default=None, help="lower the stage cap (never raises it)")
     ap.add_argument("--w0", type=int, default=WORKERS[0]); ap.add_argument("--w1", type=int, default=WORKERS[1]); ap.add_argument("--w2", type=int, default=WORKERS[2])
     a = ap.parse_args()
