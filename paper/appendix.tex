@@ -76,3 +76,28 @@ The runner, frozen-policy file, prompt hashes, analysis code and run manifest ar
 Policies are serialised as plain data and verified against a recorded SHA-256 before use.
 Secondary analyses run only after the primary analysis, from a script whose hash is recorded in the protocol.
 An archival copy of the protocol, manifest, frozen policies and call log will be deposited before submission.
+
+\section{Stress Tests (SYNTHETIC)}\label{app:stress}
+Generator as in the main simulations (shared item error, judge-by-item and rubric-by-item noise, position bias) with one change per row: \emph{cluster} = groups of 4 items share a difficulty shift (SD 1.2); \emph{heavy} = shared item SD 1.6 instead of 0.9; \emph{missing} = 15\% instead of 2\% missing picks; \emph{drift} = test-item base logit lowered by 0.5.
+Scenarios S1 (heterogeneous judges) and S2 (one strong cell). 150 replicates, 100 training units with 60 anchors, 427 test units, conditional truth from a 6{,}000-unit independent panel of the same generator. Coverage is of the conditional truth for A$^\ast$ minus P2 / minus P4 (95\% nominal); P(sup) is the probability of declaring superiority; the unit-level bootstrap is shown.
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llccc}
+\toprule
+Scen. & Stress & Cov. P2/P4 & P(sup) & SE (pp) \
+\midrule
+S1 & none & .95/.93 & .43 & 1.9 \
+S1 & cluster & .96/.92 & .41 & 1.9 \
+S1 & heavy & .93/.93 & .43 & 1.8 \
+S1 & missing & .96/.95 & .37 & 2.1 \
+S1 & drift & .95/.93 & .45 & 2.0 \
+S2 & none & .96/.93 & .69 & 2.0 \
+S2 & cluster & .94/.89 & .79 & 2.0 \
+S2 & heavy & .95/.91 & .73 & 2.0 \
+S2 & missing & .95/.97 & .61 & 2.2 \
+S2 & drift & .93/.94 & .73 & 2.1 \
+\bottomrule
+\end{tabular}
+\caption{SYNTHETIC stress tests of the sample-splitting design.}
+\end{table}
+No replicate declared superiority when the conditional truth was non-positive. The cluster bootstrap (resampling item groups) gave coverage within 0.01 of the unit bootstrap in every row. The lowest coverage (0.89, S2 with clusters, versus P4) is about two Monte Carlo standard errors below nominal. Small strata are not simulated separately; they enter through the stratified bootstrap, and the 17 sources have 16 to 116 units.

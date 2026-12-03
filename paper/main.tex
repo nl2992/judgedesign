@@ -176,6 +176,10 @@ With a paired SD of $0.27$ (the smallest we measured on DIAL data) the standard 
 With an SD of $0.36$ it is $5.4$ points, and with $0.49$ it is $7.3$ points.
 At a true gain of exactly $\delta=3$ points, superiority has probability at most $0.50$ by construction, because it requires an estimate of at least $3$.
 The full-procedure cross-fitting simulation (200 replicates, three scenarios) declared no superiority in the null scenario (0 of 200; a 95\% upper bound of about 1.5\%) and found a large anchor advantage 81\% of the time when one cell is strong. The 64\% quoted above is for the final sample-splitting design (100/427, 300 replicates) in the same strong-cell scenario; Monte Carlo error on these rates is a few points.
+We also stress-tested the final 100/427 design (SYNTHETIC; 150 replicates per cell, so coverage has a Monte Carlo SE of about 2 points; Appendix~\ref{app:stress}).
+Under groups of four items sharing a difficulty shift, a heavier shared item error, 15\% missing picks and a train-to-test drop in accuracy, coverage of the conditional truth stayed between 0.89 and 0.97 and no run declared superiority when the conditional truth was non-positive.
+A cluster bootstrap and the unit bootstrap gave nearly the same standard errors, because the accuracy difference between two policies cancels most of a shared item effect.
+Power fell from 0.69 to 0.61 under heavy missingness when one cell is strong (S2) and was 0.37 to 0.45 in the heterogeneous scenario (S1).
 The realistic reading is that for paired SDs of 0.27 to 0.49 the test screens for gains of about 4 to 7 points over the two label-free comparators.
 A gain near 3 points is detected roughly a quarter to a third of the time, and the most frequent outcome in a weak-gain world is ``inconclusive''.
 

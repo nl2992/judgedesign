@@ -1,0 +1,50 @@
+{
+ "S1/cluster": {
+  "unit": {
+   "coverage_i_P2": 0.96,
+   "coverage_i_P4": 0.92,
+   "P_superior": 0.41333333333333333,
+   "false_superior_when_truth_le_0": 0.0,
+   "mean_se_pp": 1.896649061439233
+  },
+  "cluster": {
+   "coverage_i_P2": 0.96,
+   "coverage_i_P4": 0.9133333333333333,
+   "P_superior": 0.41333333333333333,
+   "false_superior_when_truth_le_0": 0.0,
+   "mean_se_pp": 1.902258609010591
+  },
+  "mean_truth_pp": [
+   6.422944444444445,
+   3.25211111111111
+  ],
+  "sd_truth_pp": [
+   1.9782273061231759,
+   5.206781118626356
+  ]
+ },
+ "S2/cluster": {
+  "unit": {
+   "coverage_i_P2": 0.94,
+   "coverage_i_P4": 0.8933333333333333,
+   "P_superior": 0.7933333333333333,
+   "false_superior_when_truth_le_0": 0.0,
+   "mean_se_pp": 1.997490036415816
+  },
+  "cluster": {
+   "coverage_i_P2": 0.9466666666666667,
+   "coverage_i_P4": 0.9,
+   "P_superior": 0.7933333333333333,
+   "false_superior_when_truth_le_0": 0.0,
+   "mean_se_pp": 2.0673464066797913
+  },
+  "mean_truth_pp": [
+   13.642500000000002,
+   7.268722222222223
+  ],
+  "sd_truth_pp": [
+   2.590307387379172,
+   5.040158262567595
+  ]
+ }
+}
