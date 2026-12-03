@@ -1,4 +1,4 @@
-\section{Stage Caps and Backend Allocation}\label{app:caps}
+﻿\section{Stage Caps and Backend Allocation}\label{app:caps}
 \begin{table}[h]
 \centering\small
 \begin{tabular}{lrrr}
@@ -14,11 +14,65 @@ D & 120 & 1{,}440 & 1{,}560 \\
 Total & 527 + 120 & 7{,}764 & 8{,}240 \\
 \bottomrule
 \end{tabular}
-\caption{Stages and hard call caps.}
+\caption{Stages and hard call caps. Caps count every attempt, including retries and failed transport attempts.}
 \end{table}
 Backend caps after the dated reallocation, with the same total: 2{,}640 for \texttt{gpt-6-luna}, 3{,}010 for \texttt{deepseek-flash} and 2{,}590 for Qwen2.5-3B-Instruct.
+
+\section{Claim, Estimand and Decision Map}\label{app:map}
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{p{2.6cm}p{4.2cm}p{3.6cm}p{4.2cm}}
+\toprule
+Claim & Estimand & Comparator and budget & Rule and reading \\
+\midrule
+Primary: anchors help panel selection & Accuracy difference of frozen A$^\ast$ over frozen P2 and over frozen P4, 427 test units, source-weighted & P2, P4 at $b=4$ requested cells & Intersection-union one-sided 2.5\%, smaller estimate $\ge 3$ points: superior. Upper bound $<3$ against either: futile. Otherwise unresolved \\
+Sequential routing (P6) & Accuracy difference of P6 over a static design of equal mean calls & A$^\ast$ at $\lfloor c\rfloor,\lceil c\rceil$, mixed & Descriptive: estimate, interval and routing shares, no decision label \\
+Repeat value & Two-draw vote of best cell versus one draw; per-cell flip rate & Stage D, 120 units & Descriptive \\
+Shared-error diagnostic (D1) & Share of near-unanimous units on which the consensus is wrong & All 527 units & Descriptive; worth a section only if at least 50 eligible units and lower bound $\ge 5\%$ \\
+Other budgets and anchors & Same difference at $b=2,6,8$; 30 and 100 anchors & As above & Secondary, no decision weight \\
+\bottomrule
+\end{tabular}
+\caption{What each claim estimates, against what, and how it is read.}
+\end{table*}
+
+\section{Inference Algorithm}\label{app:boot}
+Test units are resampled with replacement within source strata (17 sources; observed test-set shares), $B=10{,}000$, seeded; the trained policies are never refit.
+For a contrast with per-unit difference $d_i$: the estimate is $\bar d$, the standard error $\hat s$ is the standard deviation of the $B$ resampled means, the one-sided $p$-value is $\Phi(-\bar d/\hat s)$ (Wald), and the one-sided 97.5\% upper and lower bounds are $\bar d\pm 1.96\,\hat s$.
+If $\hat s=0$, $p=0$ when $\bar d>0$ and $1$ otherwise.
+The intersection-union $p$-value is the larger of the two.
+Because $p$ and the bounds both use the Wald form, they agree by construction.
+Sensitivity analyses recompute the contrast with ties scored as wrong and on complete cases only.
+
+\section{Splits, Seeds and Anchors}\label{app:split}
+The seed is 0. A seeded, source-stratified ordering of the 527 units defines the first 100 as training units (60 labelled anchors drawn by seed, 40 used for unlabelled picks only) and the rest as test units; 120 units, stratified by source and chosen before any call, form the repeat set.
+Sources are LiveBench reasoning (116 units) and math (79), LiveCodeBench (68), and 14 MMLU-Pro subjects (16 to 22 units each).
+The plan file is hashed (SHA-256 prefix \texttt{93807431}), as is the list of pair identifiers, and the frozen-policy file is hashed after Stage C1.
+Display orientation is re-randomised per pair with the same seed.
+Inner cross-validation for A$^\ast$ uses 5 folds over the 60 anchors; the ranking and the stacker are rebuilt inside every inner training fold.
+
+\section{Prompts and Backends}\label{app:prompts}
+Rubric R1 (version \texttt{R1\_v1}):
+\begin{quote}\small\ttfamily
+Below is a question and two candidate responses, A and B. Decide which response is correct. Answer with a single letter, A or B, and nothing else.\\
+{[}Question{]} \{question\} {[}Response A{]} \{a\} {[}Response B{]} \{b\}\\
+Which response is correct? Answer A or B.
+\end{quote}
+Rubric R2 (version \texttt{R2\_v1}):
+\begin{quote}\small\ttfamily
+Below is a question and two candidate responses, A and B. Judge correctness only. Ignore style, length, formatting and the order in which the responses are shown. Work out or check the final answer first, then decide which response reaches the correct final answer. Reply with a single letter, A or B, and nothing else.\\
+{[}Question{]} \{question\} {[}Response A{]} \{a\} {[}Response B{]} \{b\}\\
+Which response has the correct final answer? Answer A or B.
+\end{quote}
+\texttt{gpt-6-luna} is called through a command-line client at low reasoning effort; its temperature cannot be set.
+\texttt{deepseek-flash} is a thinking model, called with a 16{,}000-token limit and a 900-second timeout.
+Qwen2.5-3B-Instruct is run locally; the pick is the larger of the first-token logits for ``A'' and ``B'', so its output is deterministic.
+A reply is invalid if it is empty or not exactly A or B after trimming; an invalid reply is retried once and then recorded as missing, with every attempt counted against the cap.
+Transport failures (timeouts, rate limits, server errors, truncated bodies) are logged and counted but are not final; four in a row for one request stop the run.
+Missing picks add no vote and score $0.5$ if no pick is returned.
+Code, prompt and protocol hashes are written to a run manifest before the first call, and each technical amendment is appended with the old and new hashes.
 
 \section{Reproducibility}
 The runner, frozen-policy file, prompt hashes, analysis code and run manifest are in the project repository.
 Policies are serialised as plain data and verified against a recorded SHA-256 before use.
 Secondary analyses run only after the primary analysis, from a script whose hash is recorded in the protocol.
+An archival copy of the protocol, manifest, frozen policies and call log will be deposited before submission.

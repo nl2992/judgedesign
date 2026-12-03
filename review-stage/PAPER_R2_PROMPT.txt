@@ -1,0 +1,289 @@
+You are the same skeptical but fair ARR/ACL reviewer as in round 1 (you gave 5/10, not ready). Round 1 weaknesses: (1) inference guarantee overstated, (2) "best label-free" overclaim, (3) decision rule null/margin unclear, (4) thin SYNTHETIC evidence, (5) incomplete cost comparison and P6 comparator, (6) auditability of preregistration and DIAL pilot. Authors then revised main.tex and added appendix tables (claim map, inference algorithm, splits and seeds, prompts, backends). Live results remain intentionally absent (preregistered, blinded).
+Re-review the revised paper below. Return: score /10 and verdict {ready, almost, not ready}; which round-1 points are resolved vs still open; top 5 remaining weaknesses with concrete fixes; HKUSTDial scores (Higher, Faster, Stronger, Cheaper, Broader, 1-10). Realistic but not harsh; credit fixes.
+=== main.tex ===
+% ACL 2027 draft (anonymous, ARR review mode). Live JudgeBench results are NOT in this draft: see RESULTS_TODO.md.
+% Every simulation number is SYNTHETIC and labelled as such in the text.
+\documentclass[11pt]{article}
+\usepackage[review]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\title{Do a Few Labels Help Choose an LLM-Judge Panel? A Preregistered, Sample-Split Test}
+
+\author{Anonymous ACL submission}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A practitioner who wants to judge pairs of responses with several LLM calls has many ways to spend them: repeat one judge, swap the response order, change the rubric, or add another judge.
+Variance-based design tools choose among these using agreement between calls, without looking at any correct answer.
+We ask whether a small labelled anchor set, about 60 items, lets a designer pick a better fixed panel than two prespecified label-free rules at the same number of calls, and whether routing items sequentially by vote margin adds anything.
+We define twelve cells (three judges, two rubrics, two response orders), a family of seven selection policies, and an anchor-selected comparator A$^\ast$.
+Inference uses sample splitting: policies are fitted on 100 items, frozen and hashed, and only then scored on 427 held-out items, which makes a stratified bootstrap valid for the trained policies.
+We preregister one primary hypothesis, that A$^\ast$ beats both a label-free cyclic panel and a label-free consistency panel on JudgeBench, with a one-sided 2.5\% test and an observed gain of at least 3 points of accuracy.
+In SYNTHETIC simulations the test declared superiority in at most 0.3\% of null replicates and had about 64\% power when one cell is strong; at the paired standard deviations we measured it can only screen for gains of about 4 to 7 points.
+A first real-data test on a human-preference panel (DIAL-v1) did not support anchor selection: it trailed a label-free consistency rule by $0.55$ points (interval $-2.02$ to $+0.94$).
+The paper reports the design, its operating characteristics, and the preregistered decision rules, so that the JudgeBench result is interpretable whichever way it falls.
+\end{abstract}
+
+\section{Introduction}
+LLM judges decide which of two responses is better, and their cost scales with the number of calls.
+A designer with a fixed number of calls per item has real choices.
+Repeating one judge averages call noise but leaves the judge's systematic error in place \citep{zhu2026cyclicjudge}.
+Swapping the response order can offset a fixed position preference when votes are aggregated symmetrically.
+Changing the rubric or the judge changes which errors are shared.
+Existing design tools estimate variance components from a pilot and allocate calls to minimise the variance of a benchmark mean \citep{messing2026hidden,feng2026secondorder}, or allocate repeated calls adaptively \citep{saha2026budget}.
+Those tools do not look at any correct answer.
+Agreement between calls is then the quantity being optimised. Agreement with reference labels is known to overstate judge discrimination \citep{norman2026reliability}; our label-free comparator P4 goes further and ranks panels by between-call consistency, whose link to correctness is exactly what we test.
+
+This paper asks a narrower and testable question.
+Suppose the designer can spend a small label budget, a few dozen items with known answers, to \emph{choose which cells to call}.
+Does that beat label-free rules at the same number of calls per item? We test two specific ones, not the best possible label-free design.
+A second question concerns routing: after two calls, should the designer call more cells only when the votes are close?
+
+Each ingredient of an answer exists in prior work.
+Anchor sets and biased proxies appear in prediction-powered inference \citep{zrnic2024active,angelopoulos2025costoptimal,brawand2026ampi}, in best-arm identification with judge proxies and audits \citep{ao2026service}, in judge routing from a small audit set \citep{zhu2026stopping}, and in calibration of position-debiased judges toward human comparisons \citep{cai2026dial}.
+Adaptive repetition over candidate orders is already used to save calls \citep{vardasbi2025adaptive}.
+We therefore do not claim a new method.
+Our contribution is an evaluation design: a decision-grade test of whether anchors help \emph{panel selection} over rubric, order and judge choices, with the policies frozen before any test item is called, a single primary hypothesis, a stated smallest effect of interest, and explicit futility rules.
+The test is deliberately modest in power, and we state what it can and cannot resolve.
+
+\paragraph{Contributions.}
+(1) A 12-cell design space and seven policies with a no-label-at-prediction rule (Sections~\ref{sec:setting}--\ref{sec:policies}).
+(2) A sample-splitting inference scheme that we selected after four cross-fitting variants failed pre-set criteria in simulation (Section~\ref{sec:inference}).
+(3) A preregistered decision procedure with superiority, futility and unresolved outcomes, and a hard call budget (Section~\ref{sec:protocol}).
+(4) A first real-data test on the DIAL panel, which did not support anchor selection (Section~\ref{sec:dial}).
+
+\section{Related Work}
+\paragraph{Variance-based judge design.}
+\citet{messing2026hidden} fit a mixed-effects model to a pilot and project the variance of a benchmark mean under alternative allocations of items, prompts, replicates and judges.
+\citet{feng2026secondorder} decompose verdict variability into prompt, order and call terms for LLM judges and use the decomposition to compare designs.
+\citet{saha2026budget} allocate a fixed number of repeated calls of one judge across items with a variance-adaptive bandit; they do not choose among rubrics, orders or judges.
+\citet{zhu2026cyclicjudge} show that assigning judges to scenarios in round-robin order is optimal for a fixed panel when judge offsets are additive.
+All of these target the precision of a judge's own score or of a panel mean.
+We target per-pair agreement with an external answer.
+
+\paragraph{Anchors, audits and routing.}
+Prediction-powered and active inference combine many cheap predictions with a few labels to estimate a population mean \citep{zrnic2024active,angelopoulos2025costoptimal,brawand2026ampi}.
+\citet{ao2026service} study best-arm identification with a biased judge proxy and selectively acquired audits.
+\citet{zhu2026stopping} estimate each judge's role from a small labelled audit set and then drop, add, route and stop.
+DIAL \citep{cai2026dial} separates position effects and calibrates toward limited human comparisons.
+\citet{vardasbi2025adaptive} stop repeated, reordered calls early per instance.
+Our design question overlaps with the last three most closely, and we do not rule out that they would answer it.
+What we add is a fixed-budget, frozen-policy test on a single benchmark with objective labels.
+
+\paragraph{Agreement is not validity.}
+Large-scale judge studies report that agreement metrics overstate discrimination \citep{norman2026reliability} and that model choice under uncertain evaluation needs care \citep{khosravi2026which}.
+We use them as motivation for scoring against a correct answer rather than against the panel.
+
+\section{Setting and Cells}\label{sec:setting}
+\paragraph{Data.}
+JudgeBench \citep{tan2025judgebench} supplies pairs of responses in which one is correct and one is not, with objective labels on checkable questions.
+After removing one pair with identical responses and merging repeated question texts, there are 619 usable pairs over 527 independent questions.
+The unit of analysis is the question text; we keep one pair per unit (the smaller pair id), so $N=527$.
+The correct response is shown first in 53 to 55\% of dataset pairs, so we re-randomise display orientation per pair with a fixed seed.
+
+\paragraph{Cells.}
+A cell is a triple (judge $j$, rubric $r$, order $o$).
+There are three judges, two rubrics and two orders, so 12 cells per unit.
+Combination $k=3r+j$ indexes the six judge--rubric pairs and cell $c=2k+o$.
+The judges are \texttt{gpt-6-luna} at low effort (J1), \texttt{deepseek-flash} (J2), and a local Qwen2.5-3B-Instruct read by the first-token logit of A versus B (J3).
+Rubric R1 asks which response is correct.
+Rubric R2 asks for correctness only, ignoring style and length, and asks the judge to check the final answer first.
+A cell returns a pick, A or B, mapped back to the dataset's labels.
+
+\paragraph{Prediction and credit.}
+A policy queries a set of cells and predicts by majority of the returned picks.
+An exact tie, or no returned pick, gives probability $0.5$ to each class.
+Credit is the probability assigned to the true class, so a tie scores $0.5$.
+\emph{No label is used at prediction time.}
+Labels enter only to fit anchor-based policies and to score.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_protocol.pdf}
+\caption{Protocol. Policies are trained once on 100 items (60 labelled anchors), frozen and hashed, and only then scored on 427 held-out items.}
+\label{fig:protocol}
+\end{figure}
+
+\section{Policies}\label{sec:policies}
+Let $b$ be the number of requested cells per unit; the primary budget is $b=4$.
+All tie-breaks choose the lowest index.
+\begin{description}\setlength\itemsep{0pt}
+\item[P0, P1] The best single combination by anchor credit of its two-order vote, run in order 0 only (1 call) or in both orders (2 calls). Reference lines.
+\item[P2] Label-free cyclic: unit $i$ uses combinations $i, i+1,\dots$ modulo 6, $b/2$ of them, each in both orders.
+\item[P3] Anchor-selected static: greedy forward selection over the 12 cells maximising anchor credit of the majority vote; the first $b$ cells are used.
+\item[P4] Label-free consistency: rank combinations by the share of unlabelled training units on which the two orders agree; take the top $b/2$, both orders.
+\item[P5] L2 logistic stacker (C=1) on the first $b$ cells of P3, with features $+1$, $-1$, $0$ for B, A, missing.
+\item[A$^\ast$] P3 or P5, whichever has higher inner 5-fold anchor credit, with the ranking and stacker rebuilt inside every inner training fold. Ties go to P3.
+\item[P6] Sequential over P3's ranking: start with two cells and add the next cell while the vote margin is below $m$, up to $\min(2b,12)$ cells. $m$ is the largest integer whose mean anchor calls do not exceed $b$.
+\end{description}
+P2 and P4 are the label-free comparators; they get no labels and use all training units' unlabelled picks.
+P6 is compared with a static comparator of equal average cost: A$^\ast$ at $\lfloor c\rfloor$ and $\lceil c\rceil$ cells, mixed with weights that match P6's realised mean calls $c$.
+
+\section{Inference by Sample Splitting}\label{sec:inference}
+A fixed, seeded, source-stratified ordering of the 527 units defines a training set of the first 100 units, of which 60 are labelled anchors, and a test set of the other 427.
+Every policy is trained once on the training units, serialised, and hashed before any test unit is called.
+The test units are then scored with the frozen policies.
+Fixing the policies removes tuning on the test set. For the bootstrap to be valid we additionally assume that, given the trained policies, per-unit differences are exchangeable within source strata. Units are unique question texts, but questions drawn from the same underlying material could be dependent, and backend behaviour could drift over a multi-day run; we check neither beyond source strata and the call log.
+Under these assumptions a stratified bootstrap over test units (10{,}000 resamples, strata by source) gives an interval for the accuracy difference of \emph{these trained policies} on the benchmark's population of questions.
+The claim is not about the average of the training procedure over training sets.
+
+We chose this design after simulation, not before.
+On a SYNTHETIC generator with shared item error, judge-by-item and rubric-by-item noise, position bias and 2\% missing picks, four ways of using cross-fitted scores all failed pre-set criteria (false superiority at most 2.5\% in the null and heterogeneous scenarios, power at least 70\% when one cell is strong, coverage near 95\%).
+A unit-level bootstrap of cross-fitted scores had 11 to 18\% false superiority in the heterogeneous scenario; a full-pipeline bootstrap had 7\% power; adding an anchor-draw variance term still had 7\% false superiority and 60\% power.
+Sample splitting met the validity criteria (false superiority 0 to 0.3\%, coverage 0.91 to 0.96 of the conditional truth) but not the power criterion: 64\% at 100/427 when one cell is strong (SYNTHETIC, 300 replicates).
+
+\section{Preregistered Protocol on JudgeBench}\label{sec:protocol}
+\paragraph{Hypothesis and rules.}
+Let $\Delta_2$ and $\Delta_4$ be the true accuracy differences of A$^\ast$ over P2 and P4 at $b=4$. The null is $\max(\Delta_2,\Delta_4)\le 0$ against the alternative that both are positive, tested as an intersection-union one-sided test at 2.5\% (the larger of the two bootstrap $p$-values) with no multiplicity adjustment.
+The smallest effect of interest is $\delta=3$ points of accuracy.
+\emph{Superior}: $p\le 2.5\%$ and the smaller point estimate is at least $\delta$. This is evidence of a positive gain whose observed size reaches $\delta$; it is not a test that the true gain exceeds $\delta$.
+\emph{Futile}: not superior and the one-sided 97.5\% upper bound is below $\delta$ against either comparator.
+\emph{Inconclusive}: neither.
+Futility bounds a gain, not a harm, so we also report the lower bounds.
+The sequential-versus-static contrast (P6) is descriptive until its final comparator has been simulated, so it carries no decision label.
+
+\paragraph{Stages and budget.}
+We count calls, not money or latency, although cost differs across a hosted reasoning model, another API and a local 3B model; a cost comparison including labelling and training calls is outside this paper. Calls are logged append-only and resumable, keyed by (stage, unit, cell, repeat nonce), with a hard cap per stage and per backend.
+Stage A (5 units) and B (25 units) are technical gates on parse rate and availability, with no accuracy criterion.
+Stage C1 completes the 100 training units, after which the policies are frozen and hashed.
+Stage C2 runs the 427 test units.
+Stage D repeats all 12 cells on 120 units for descriptive repeat analyses.
+The total cap is 8{,}240 calls against 7{,}764 planned, split into per-backend caps recorded in a ledger.
+Test accuracy is computed only once, after C2 and D, by analysis code that is hashed at the freeze.
+
+\paragraph{Recorded deviations.}
+Technical amendments after Stage A and B are limited to availability and parsing and do not touch policies, thresholds or splits.
+They are: a switch of J3 from Phi-4-mini to Qwen2.5-3B-Instruct for a first-token logit read; a raise of the DeepSeek token limit from 1{,}500 to 16{,}000 because its thinking output exhausted the limit; transport-error handling that counts but does not finalise a failed attempt; and a reallocation of backend caps with an unchanged total.
+One disclosed deviation is that per-cell anchor accuracy was inspected after the freeze.
+All are listed with dates in the protocol and the run manifest.
+
+\paragraph{Secondary analyses.}
+Pre-specified, with no decision weight: per-cell accuracy and position bias, per-judge two-order agreement, panel composition of A$^\ast$ and P4, tie-as-wrong and complete-case sensitivities, repeat flip rates, and a diagnostic of how often a near-unanimous panel is wrong.
+
+\section{Operating Characteristics (SYNTHETIC)}\label{sec:oc}
+All numbers in this section are SYNTHETIC: they come from our own generator and do not describe any real judge.
+A fixed-pair power calculation at $N=427$ gives the following.
+With a paired SD of $0.27$ (the smallest we measured on DIAL data) the standard error is $1.3$ points and $80\%$ power needs a true gain of $4.1$ points.
+With an SD of $0.36$ it is $5.4$ points, and with $0.49$ it is $7.3$ points.
+At a true gain of exactly $\delta=3$ points, superiority has probability at most $0.50$ by construction, because it requires an estimate of at least $3$.
+The full-procedure cross-fitting simulation (200 replicates, three scenarios) declared no superiority in the null scenario (0 of 200; a 95\% upper bound of about 1.5\%) and found a large anchor advantage 81\% of the time when one cell is strong. The 64\% quoted above is for the final sample-splitting design (100/427, 300 replicates) in the same strong-cell scenario; Monte Carlo error on these rates is a few points.
+The realistic reading is that for paired SDs of 0.27 to 0.49 the test screens for gains of about 4 to 7 points over the two label-free comparators.
+A gain near 3 points is detected roughly a quarter to a third of the time, and the most frequent outcome in a weak-gain world is ``inconclusive''.
+
+\section{A First Real-Data Test: DIAL-v1}\label{sec:dial}
+Before JudgeBench we ran the same policy family on the DIAL MT-Bench panel \citep{cai2026dial}: 22 judge columns in the released data (the DIAL paper reports 21 LLM judges), two orders, human-majority labels with ties, 100 question-level splits and 150 anchors.
+This test was exploratory and used a different protocol (DIAL-v1), a cluster bootstrap over 80 questions, and 3-way agreement.
+At $b=4$ the anchor-selected static design (P3) trailed the label-free consistency rule (P4) by $0.55$ points (interval $-2.02$ to $+0.94$), and sequential routing (P6) exceeded P3 by $0.24$ points (interval $-0.36$ to $+0.84$) while using 2.89 calls instead of 4.
+The best single judge in both orders (P1, two calls) already reached 0.654 against 0.651 for P6 (observed values, no interval computed, and P1's judge was chosen with anchors), so a cheaper static design matched P6 in observed accuracy.
+Neither pre-declared rule was met.
+We read this as ``not supported on this dataset'', not as a refutation: the panel has ties in 30\% of human labels, no repeat or rubric variation, and DIAL-v1 chose its comparators with test accuracy, which JudgeBench corrects by fixing P2 and P4 in advance.
+A descriptive check on the same panel found that where at least 90\% of cells agree (9.2\% of records), the consensus matches the human label 95.5\% of the time, so we found no confident-but-wrong regime to study there.
+
+\section{Limitations}\label{sec:limits}
+One benchmark and one three-judge panel, one of which is a 3B local model.
+JudgeBench labels are objective for checkable questions but were not re-audited, independence of questions is assumed after exact-text deduplication, and a late-2024 benchmark may be contaminated.
+The power analysis rests on our own generator, whose parameters are not fitted to real judges.
+The test set has 427 units, so the preregistered test cannot resolve effects near 3 points.
+Training uses 100 units and 60 anchors, so the trained policies can land anywhere: in the heterogeneous synthetic scenario the conditional truth for A$^\ast$ versus P4 had a standard deviation of 5.4 points across training sets, and our claim is about the one trained set.
+The repeat stratum has 120 units and independence of repeated draws holds only as far as the backends sample; the Qwen cells are deterministic.
+The diagnostic thresholds in the secondary analysis are the authors' choices.
+The sequential policy has not been validated at its final comparator.
+We make no claim of novelty beyond the evaluation design.
+
+\bibliography{references}
+\bibliographystyle{acl_natbib}
+
+\appendix
+\input{appendix}
+\end{document}
+=== appendix.tex ===
+﻿\section{Stage Caps and Backend Allocation}\label{app:caps}
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Stage & Units & Planned & Cap \\
+\midrule
+A & 5 & 60 & 80 \\
+B & 25 & 300 & 360 \\
+C1 & 70 & 840 & 900 \\
+C2 & 427 & 5{,}124 & 5{,}400 \\
+D & 120 & 1{,}440 & 1{,}560 \\
+\midrule
+Total & 527 + 120 & 7{,}764 & 8{,}240 \\
+\bottomrule
+\end{tabular}
+\caption{Stages and hard call caps. Caps count every attempt, including retries and failed transport attempts.}
+\end{table}
+Backend caps after the dated reallocation, with the same total: 2{,}640 for \texttt{gpt-6-luna}, 3{,}010 for \texttt{deepseek-flash} and 2{,}590 for Qwen2.5-3B-Instruct.
+
+\section{Claim, Estimand and Decision Map}\label{app:map}
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{p{2.6cm}p{4.2cm}p{3.6cm}p{4.2cm}}
+\toprule
+Claim & Estimand & Comparator and budget & Rule and reading \\
+\midrule
+Primary: anchors help panel selection & Accuracy difference of frozen A$^\ast$ over frozen P2 and over frozen P4, 427 test units, source-weighted & P2, P4 at $b=4$ requested cells & Intersection-union one-sided 2.5\%, smaller estimate $\ge 3$ points: superior. Upper bound $<3$ against either: futile. Otherwise unresolved \\
+Sequential routing (P6) & Accuracy difference of P6 over a static design of equal mean calls & A$^\ast$ at $\lfloor c\rfloor,\lceil c\rceil$, mixed & Descriptive: estimate, interval and routing shares, no decision label \\
+Repeat value & Two-draw vote of best cell versus one draw; per-cell flip rate & Stage D, 120 units & Descriptive \\
+Shared-error diagnostic (D1) & Share of near-unanimous units on which the consensus is wrong & All 527 units & Descriptive; worth a section only if at least 50 eligible units and lower bound $\ge 5\%$ \\
+Other budgets and anchors & Same difference at $b=2,6,8$; 30 and 100 anchors & As above & Secondary, no decision weight \\
+\bottomrule
+\end{tabular}
+\caption{What each claim estimates, against what, and how it is read.}
+\end{table*}
+
+\section{Inference Algorithm}\label{app:boot}
+Test units are resampled with replacement within source strata (17 sources; observed test-set shares), $B=10{,}000$, seeded; the trained policies are never refit.
+For a contrast with per-unit difference $d_i$: the estimate is $\bar d$, the standard error $\hat s$ is the standard deviation of the $B$ resampled means, the one-sided $p$-value is $\Phi(-\bar d/\hat s)$ (Wald), and the one-sided 97.5\% upper and lower bounds are $\bar d\pm 1.96\,\hat s$.
+If $\hat s=0$, $p=0$ when $\bar d>0$ and $1$ otherwise.
+The intersection-union $p$-value is the larger of the two.
+Because $p$ and the bounds both use the Wald form, they agree by construction.
+Sensitivity analyses recompute the contrast with ties scored as wrong and on complete cases only.
+
+\section{Splits, Seeds and Anchors}\label{app:split}
+The seed is 0. A seeded, source-stratified ordering of the 527 units defines the first 100 as training units (60 labelled anchors drawn by seed, 40 used for unlabelled picks only) and the rest as test units; 120 units, stratified by source and chosen before any call, form the repeat set.
+Sources are LiveBench reasoning (116 units) and math (79), LiveCodeBench (68), and 14 MMLU-Pro subjects (16 to 22 units each).
+The plan file is hashed (SHA-256 prefix \texttt{93807431}), as is the list of pair identifiers, and the frozen-policy file is hashed after Stage C1.
+Display orientation is re-randomised per pair with the same seed.
+Inner cross-validation for A$^\ast$ uses 5 folds over the 60 anchors; the ranking and the stacker are rebuilt inside every inner training fold.
+
+\section{Prompts and Backends}\label{app:prompts}
+Rubric R1 (version \texttt{R1\_v1}):
+\begin{quote}\small\ttfamily
+Below is a question and two candidate responses, A and B. Decide which response is correct. Answer with a single letter, A or B, and nothing else.\\
+{[}Question{]} \{question\} {[}Response A{]} \{a\} {[}Response B{]} \{b\}\\
+Which response is correct? Answer A or B.
+\end{quote}
+Rubric R2 (version \texttt{R2\_v1}):
+\begin{quote}\small\ttfamily
+Below is a question and two candidate responses, A and B. Judge correctness only. Ignore style, length, formatting and the order in which the responses are shown. Work out or check the final answer first, then decide which response reaches the correct final answer. Reply with a single letter, A or B, and nothing else.\\
+{[}Question{]} \{question\} {[}Response A{]} \{a\} {[}Response B{]} \{b\}\\
+Which response has the correct final answer? Answer A or B.
+\end{quote}
+\texttt{gpt-6-luna} is called through a command-line client at low reasoning effort; its temperature cannot be set.
+\texttt{deepseek-flash} is a thinking model, called with a 16{,}000-token limit and a 900-second timeout.
+Qwen2.5-3B-Instruct is run locally; the pick is the larger of the first-token logits for ``A'' and ``B'', so its output is deterministic.
+A reply is invalid if it is empty or not exactly A or B after trimming; an invalid reply is retried once and then recorded as missing, with every attempt counted against the cap.
+Transport failures (timeouts, rate limits, server errors, truncated bodies) are logged and counted but are not final; four in a row for one request stop the run.
+Missing picks add no vote and score $0.5$ if no pick is returned.
+Code, prompt and protocol hashes are written to a run manifest before the first call, and each technical amendment is appended with the old and new hashes.
+
+\section{Reproducibility}
+The runner, frozen-policy file, prompt hashes, analysis code and run manifest are in the project repository.
+Policies are serialised as plain data and verified against a recorded SHA-256 before use.
+Secondary analyses run only after the primary analysis, from a script whose hash is recorded in the protocol.
+An archival copy of the protocol, manifest, frozen policies and call log will be deposited before submission.
