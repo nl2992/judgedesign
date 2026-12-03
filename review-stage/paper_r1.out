@@ -1,0 +1,367 @@
+2026-12-03T23:31:49.828463Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+2026-12-03T23:31:49.936305Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+OpenAI Codex v0.167.0-alpha.4.1
+--------
+workdir: C:\Users\nigel\Desktop\ACL-27\judgedesign\review-stage
+model: gpt-6.1-terra
+provider: openai
+approval: never
+sandbox: read-only
+reasoning effort: medium
+reasoning summaries: none
+session id: 01a23e3f-e696-7090-8696-2d9c9a5a79c8
+--------
+user
+You are a skeptical but fair ARR/ACL reviewer. Review the paper draft below (LaTeX). Context: live JudgeBench results are intentionally absent (preregistered, blinded); the paper is a design/preregistration paper plus synthetic operating characteristics and one real negative pilot (DIAL-v1). Tone: realistic but not harsh; where something is weak, say how to ameliorate it.
+Also give HKUSTDial idea-evaluator scores (Higher, Faster, Stronger, Cheaper, Broader, each 1-10) in the same reply.
+Return: (1) score /10 and verdict in {ready, almost, not ready}; (2) top 6 weaknesses ranked, each with a concrete fix; (3) claims that look unsupported or overstated; (4) citation-use problems (cited paper does not support the sentence); (5) what a reader needs that is missing.
+=== main.tex ===
+% ACL 2027 draft (anonymous, ARR review mode). Live JudgeBench results are NOT in this draft: see RESULTS_TODO.md.
+% Every simulation number is SYNTHETIC and labelled as such in the text.
+\documentclass[11pt]{article}
+\usepackage[review]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\title{Do a Few Labels Help Choose an LLM-Judge Panel? A Preregistered, Sample-Split Test}
+
+\author{Anonymous ACL submission}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A practitioner who wants to judge pairs of responses with several LLM calls has many ways to spend them: repeat one judge, swap the response order, change the rubric, or add another judge.
+Variance-based design tools choose among these using agreement between calls, without looking at any correct answer.
+We ask whether a small labelled anchor set, about 60 items, lets a designer pick a better fixed panel than the best label-free rule at the same number of calls, and whether routing items sequentially by vote margin adds anything.
+We define twelve cells (three judges, two rubrics, two response orders), a family of seven selection policies, and an anchor-selected comparator A$^\ast$.
+Inference uses sample splitting: policies are fitted on 100 items, frozen and hashed, and only then scored on 427 held-out items, which makes a stratified bootstrap valid for the trained policies.
+We preregister one primary hypothesis, that A$^\ast$ beats both a label-free cyclic panel and a label-free consistency panel by at least 3 points of accuracy on JudgeBench, with a one-sided 2.5\% test.
+In SYNTHETIC simulations the test has no false superiority declarations and about 64\% power when one cell is strong, and it can only screen for gains of about 5 points or more.
+A first real-data test on a human-preference panel (DIAL-v1) did not support anchor selection: it trailed a label-free consistency rule by $0.55$ points (interval $-2.02$ to $+0.94$).
+The paper reports the design, its operating characteristics, and the preregistered decision rules, so that the JudgeBench result is interpretable whichever way it falls.
+\end{abstract}
+
+\section{Introduction}
+LLM judges decide which of two responses is better, and their cost scales with the number of calls.
+A designer with a fixed number of calls per item has real choices.
+Repeating one judge averages call noise but leaves the judge's systematic error in place \citep{zhu2026cyclicjudge}.
+Swapping the response order cancels a fixed position preference.
+Changing the rubric or the judge changes which errors are shared.
+Existing design tools pick among such options by estimating variance components from a pilot, then allocating calls to minimise the variance of a benchmark mean \citep{messing2026hidden,saha2026budget,feng2026secondorder}.
+Those tools do not look at any correct answer.
+Agreement between calls is then the quantity being optimised, and agreement is not correctness \citep{norman2026reliability}.
+
+This paper asks a narrower and testable question.
+Suppose the designer can spend a small label budget, a few dozen items with known answers, to \emph{choose which cells to call}.
+Does that beat the best rule that uses no labels, at the same number of calls per item?
+A second question concerns routing: after two calls, should the designer call more cells only when the votes are close?
+
+Each ingredient of an answer exists in prior work.
+Anchor sets and biased proxies appear in prediction-powered inference \citep{zrnic2024active,angelopoulos2025costoptimal,brawand2026ampi}, in best-arm identification with judge proxies and audits \citep{ao2026service}, in judge routing from a small audit set \citep{zhu2026stopping}, and in calibration of position-debiased judges toward human comparisons \citep{cai2026dial}.
+Adaptive repetition over candidate orders is already used to save calls \citep{vardasbi2025adaptive}.
+We therefore do not claim a new method.
+Our contribution is an evaluation design: a decision-grade test of whether anchors help \emph{panel selection} over rubric, order and judge choices, with the policies frozen before any test item is called, a single primary hypothesis, a stated smallest effect of interest, and explicit futility rules.
+The test is deliberately modest in power, and we state what it can and cannot resolve.
+
+\paragraph{Contributions.}
+(1) A 12-cell design space and seven policies with a no-label-at-prediction rule (Sections~\ref{sec:setting}--\ref{sec:policies}).
+(2) A sample-splitting inference scheme that we selected after four cross-fitting variants failed pre-set criteria in simulation (Section~\ref{sec:inference}).
+(3) A preregistered decision procedure with superiority, futility and unresolved outcomes, and a hard call budget (Section~\ref{sec:protocol}).
+(4) A first real-data test on the DIAL panel, which did not support anchor selection (Section~\ref{sec:dial}).
+
+\section{Related Work}
+\paragraph{Variance-based judge design.}
+\citet{messing2026hidden} fit a mixed-effects model to a pilot and project the variance of a benchmark mean under alternative allocations of items, prompts, replicates and judges.
+\citet{feng2026secondorder} decompose verdict variability into prompt, order and call terms for LLM judges and use the decomposition to compare designs.
+\citet{saha2026budget} allocate repeated calls across items with a variance-adaptive bandit.
+\citet{zhu2026cyclicjudge} show that assigning judges to scenarios in round-robin order is optimal for a fixed panel when judge offsets are additive.
+All of these target the precision of a judge's own score or of a panel mean.
+We target per-pair agreement with an external answer.
+
+\paragraph{Anchors, audits and routing.}
+Prediction-powered and active inference combine many cheap predictions with a few labels to estimate a population mean \citep{zrnic2024active,angelopoulos2025costoptimal,brawand2026ampi}.
+\citet{ao2026service} study best-arm identification with a biased judge proxy and selectively acquired audits.
+\citet{zhu2026stopping} estimate each judge's role from a small labelled audit set and then drop, add, route and stop.
+DIAL \citep{cai2026dial} separates position effects and calibrates toward limited human comparisons.
+\citet{vardasbi2025adaptive} stop repeated, reordered calls early per instance.
+Our design question overlaps with the last three most closely, and we do not rule out that they would answer it.
+What we add is a fixed-budget, frozen-policy test on a single benchmark with objective labels.
+
+\paragraph{Agreement is not validity.}
+Large-scale judge studies report that agreement metrics overstate discrimination \citep{norman2026reliability} and that model choice under uncertain evaluation needs care \citep{khosravi2026which}.
+We use them as motivation for scoring against a correct answer rather than against the panel.
+
+\section{Setting and Cells}\label{sec:setting}
+\paragraph{Data.}
+JudgeBench \citep{tan2025judgebench} supplies pairs of responses in which one is correct and one is not, with objective labels on checkable questions.
+After removing one pair with identical responses and merging repeated question texts, there are 619 usable pairs over 527 independent questions.
+The unit of analysis is the question text; we keep one pair per unit (the smaller pair id), so $N=527$.
+The correct response is shown first in 53 to 55\% of dataset pairs, so we re-randomise display orientation per pair with a fixed seed.
+
+\paragraph{Cells.}
+A cell is a triple (judge $j$, rubric $r$, order $o$).
+There are three judges, two rubrics and two orders, so 12 cells per unit.
+Combination $k=3r+j$ indexes the six judge--rubric pairs and cell $c=2k+o$.
+The judges are \texttt{gpt-6-luna} at low effort (J1), \texttt{deepseek-flash} (J2), and a local Qwen2.5-3B-Instruct read by the first-token logit of A versus B (J3).
+Rubric R1 asks which response is correct.
+Rubric R2 asks for correctness only, ignoring style and length, and asks the judge to check the final answer first.
+A cell returns a pick, A or B, mapped back to the dataset's labels.
+
+\paragraph{Prediction and credit.}
+A policy queries a set of cells and predicts by majority of the returned picks.
+An exact tie, or no returned pick, gives probability $0.5$ to each class.
+Credit is the probability assigned to the true class, so a tie scores $0.5$.
+\emph{No label is used at prediction time.}
+Labels enter only to fit anchor-based policies and to score.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_protocol.pdf}
+\caption{Protocol. Policies are trained once on 100 items (60 labelled anchors), frozen and hashed, and only then scored on 427 held-out items.}
+\label{fig:protocol}
+\end{figure}
+
+\section{Policies}\label{sec:policies}
+Let $b$ be the number of requested cells per unit; the primary budget is $b=4$.
+All tie-breaks choose the lowest index.
+\begin{description}\setlength\itemsep{0pt}
+\item[P0, P1] The best single combination by anchor credit of its two-order vote, run in order 0 only (1 call) or in both orders (2 calls). Reference lines.
+\item[P2] Label-free cyclic: unit $i$ uses combinations $i, i+1,\dots$ modulo 6, $b/2$ of them, each in both orders.
+\item[P3] Anchor-selected static: greedy forward selection over the 12 cells maximising anchor credit of the majority vote; the first $b$ cells are used.
+\item[P4] Label-free consistency: rank combinations by the share of unlabelled training units on which the two orders agree; take the top $b/2$, both orders.
+\item[P5] L2 logistic stacker (C=1) on the first $b$ cells of P3, with features $+1$, $-1$, $0$ for B, A, missing.
+\item[A$^\ast$] P3 or P5, whichever has higher inner 5-fold anchor credit, with the ranking and stacker rebuilt inside every inner training fold. Ties go to P3.
+\item[P6] Sequential over P3's ranking: start with two cells and add the next cell while the vote margin is below $m$, up to $\min(2b,12)$ cells. $m$ is the largest integer whose mean anchor calls do not exceed $b$.
+\end{description}
+P2 and P4 are the label-free comparators; they get no labels and use all training units' unlabelled picks.
+P6 is compared with a static comparator of equal average cost: A$^\ast$ at $\lfloor c\rfloor$ and $\lceil c\rceil$ cells, mixed with weights that match P6's realised mean calls $c$.
+
+\section{Inference by Sample Splitting}\label{sec:inference}
+A fixed, seeded, source-stratified ordering of the 527 units defines a training set of the first 100 units, of which 60 are labelled anchors, and a test set of the other 427.
+Every policy is trained once on the training units, serialised, and hashed before any test unit is called.
+The test units are then scored with the frozen policies.
+Because the policies are fixed at scoring time, the held-out per-unit differences are independent draws given the trained policies, and a stratified bootstrap over test units (10{,}000 resamples, strata by source) is valid for the claim about \emph{these trained policies}.
+The claim is not about the average of the training procedure over training sets.
+
+We chose this design after simulation, not before.
+On a SYNTHETIC generator with shared item error, judge-by-item and rubric-by-item noise, position bias and 2\% missing picks, four ways of using cross-fitted scores all failed pre-set criteria (false superiority at most 2.5\% in the null and heterogeneous scenarios, power at least 70\% when one cell is strong, coverage near 95\%).
+A unit-level bootstrap of cross-fitted scores had 11 to 18\% false superiority in the heterogeneous scenario; a full-pipeline bootstrap had 7\% power; adding an anchor-draw variance term still had 7\% false superiority and 60\% power.
+Sample splitting met the validity criteria (false superiority 0 to 0.3\%, coverage 0.91 to 0.96 of the conditional truth) but not the power criterion: 64\% at 100/427 when one cell is strong (SYNTHETIC, 300 replicates).
+
+\section{Preregistered Protocol on JudgeBench}\label{sec:protocol}
+\paragraph{Hypothesis and rules.}
+The single primary hypothesis is that A$^\ast$ beats \emph{both} P2 and P4 at $b=4$, tested as an intersection-union one-sided test at 2.5\% with no multiplicity adjustment.
+The smallest effect of interest is $\delta=3$ points of accuracy.
+\emph{Superior}: $p\le 2.5\%$ and the smaller point estimate is at least $\delta$.
+\emph{Futile}: not superior and the one-sided 97.5\% upper bound is below $\delta$ against either comparator.
+\emph{Inconclusive}: neither.
+Futility bounds a gain, not a harm, so we also report the lower bounds.
+The sequential-versus-static contrast (P6) is descriptive until its final comparator has been simulated, so it carries no decision label.
+
+\paragraph{Stages and budget.}
+Calls are logged append-only and resumable, keyed by (stage, unit, cell, repeat nonce), with a hard cap per stage and per backend.
+Stage A (5 units) and B (25 units) are technical gates on parse rate and availability, with no accuracy criterion.
+Stage C1 completes the 100 training units, after which the policies are frozen and hashed.
+Stage C2 runs the 427 test units.
+Stage D repeats all 12 cells on 120 units for descriptive repeat analyses.
+The total cap is 8{,}240 calls against 7{,}764 planned, split into per-backend caps recorded in a ledger.
+Test accuracy is computed only once, after C2 and D, by analysis code that is hashed at the freeze.
+
+\paragraph{Recorded deviations.}
+Technical amendments after Stage A and B are limited to availability and parsing and do not touch policies, thresholds or splits.
+They are: a switch of J3 from Phi-4-mini to Qwen2.5-3B-Instruct for a first-token logit read; a raise of the DeepSeek token limit from 1{,}500 to 16{,}000 because its thinking output exhausted the limit; transport-error handling that counts but does not finalise a failed attempt; and a reallocation of backend caps with an unchanged total.
+One disclosed deviation is that per-cell anchor accuracy was inspected after the freeze.
+All are listed with dates in the protocol and the run manifest.
+
+\paragraph{Secondary analyses.}
+Pre-specified, with no decision weight: per-cell accuracy and position bias, per-judge two-order agreement, panel composition of A$^\ast$ and P4, tie-as-wrong and complete-case sensitivities, repeat flip rates, and a diagnostic of how often a near-unanimous panel is wrong.
+
+\section{Operating Characteristics (SYNTHETIC)}\label{sec:oc}
+All numbers in this section are SYNTHETIC: they come from our own generator and do not describe any real judge.
+A fixed-pair power calculation at $N=427$ gives the following.
+With a paired SD of $0.27$ (the smallest we measured on DIAL data) the standard error is $1.3$ points and $80\%$ power needs a true gain of $4.1$ points.
+With an SD of $0.36$ it is $5.4$ points, and with $0.49$ it is $7.3$ points.
+At a true gain of exactly $\delta=3$ points, superiority has probability at most $0.50$ by construction, because it requires an estimate of at least $3$.
+The full-procedure simulation (200 replicates, three scenarios) shows that the rules declare no superiority when there is no gain, and that a large anchor advantage is found about 80\% of the time when one cell is strong.
+The realistic reading is that the test screens for gains of about 5 points or more over the best label-free design.
+A gain near 3 points is detected roughly a quarter to a third of the time, and the most frequent outcome in a weak-gain world is ``inconclusive''.
+
+\section{A First Real-Data Test: DIAL-v1}\label{sec:dial}
+Before JudgeBench we ran the same policy family on the DIAL MT-Bench panel \citep{cai2026dial}: 22 judges, two orders, human-majority labels with ties, 100 question-level splits and 150 anchors.
+This test was exploratory and used a different protocol (DIAL-v1), a cluster bootstrap over 80 questions, and 3-way agreement.
+At $b=4$ the anchor-selected static design (P3) trailed the label-free consistency rule (P4) by $0.55$ points (interval $-2.02$ to $+0.94$), and sequential routing (P6) exceeded P3 by $0.24$ points (interval $-0.36$ to $+0.84$) while using 2.89 calls instead of 4.
+The best single judge in both orders (P1, two calls) already reached 0.654, so a cheaper static design matched P6.
+Neither pre-declared rule was met.
+We read this as ``not supported on this dataset'', not as a refutation: the panel has ties in 30\% of human labels, no repeat or rubric variation, and DIAL-v1 chose its comparators with test accuracy, which JudgeBench corrects by fixing P2 and P4 in advance.
+A descriptive check on the same panel found that where at least 90\% of cells agree (9.2\% of records), the consensus matches the human label 95.5\% of the time, so we found no confident-but-wrong regime to study there.
+
+\section{Limitations}\label{sec:limits}
+One benchmark and one three-judge panel, one of which is a 3B local model.
+JudgeBench labels are objective for checkable questions but were not re-audited, and a late-2024 benchmark may be contaminated.
+The power analysis rests on our own generator, whose parameters are not fitted to real judges.
+The test set has 427 units, so the preregistered test cannot resolve effects near 3 points.
+Training uses 100 units and 60 anchors, so the trained policies can land anywhere: in the heterogeneous synthetic scenario the conditional truth for A$^\ast$ versus P4 had a standard deviation of 5.4 points across training sets, and our claim is about the one trained set.
+The repeat stratum has 120 units and independence of repeated draws holds only as far as the backends sample; the Qwen cells are deterministic.
+The diagnostic thresholds in the secondary analysis are the authors' choices.
+The sequential policy has not been validated at its final comparator.
+We make no claim of novelty beyond the evaluation design.
+
+\bibliography{references}
+\bibliographystyle{acl_natbib}
+
+\appendix
+\input{appendix}
+\end{document}
+=== appendix.tex ===
+\section{Stage Caps and Backend Allocation}\label{app:caps}
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Stage & Units & Planned & Cap \\
+\midrule
+A & 5 & 60 & 80 \\
+B & 25 & 300 & 360 \\
+C1 & 70 & 840 & 900 \\
+C2 & 427 & 5{,}124 & 5{,}400 \\
+D & 120 & 1{,}440 & 1{,}560 \\
+\midrule
+Total & 527 + 120 & 7{,}764 & 8{,}240 \\
+\bottomrule
+\end{tabular}
+\caption{Stages and hard call caps.}
+\end{table}
+Backend caps after the dated reallocation, with the same total: 2{,}640 for \texttt{gpt-6-luna}, 3{,}010 for \texttt{deepseek-flash} and 2{,}590 for Qwen2.5-3B-Instruct.
+
+\section{Reproducibility}
+The runner, frozen-policy file, prompt hashes, analysis code and run manifest are in the project repository.
+Policies are serialised as plain data and verified against a recorded SHA-256 before use.
+Secondary analyses run only after the primary analysis, from a script whose hash is recorded in the protocol.
+
+2026-12-03T23:31:55.094311Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+2026-12-03T23:32:11.286760Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+codex
+I’ll review the design on its stated terms, including the blinded JudgeBench result, and check the statistical claims and citation use. I’ll also use the idea-evaluator framework for the five requested scores.
+web search: 
+2026-12-03T23:32:11.419907Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"`\\\"C:\\\\\\\\windows\\\\\\\\System32\\\\\\\\WindowsPowerShell\\\\\\\\v1.0\\\\\\\\powershell.exe\\\" -Command \\\"Get-Content -Raw 'C:/Users/nigel/.codex/skills/idea-evaluator/SKILL.md'\\\"` rejected: blocked by policy\")" }
+web search: JudgeBench Tan 2025 benchmark judge response correct incorrect ...
+2026-12-03T23:32:34.676625Z ERROR codex_models_manager::manager: failed to refresh available models: request timed out
+codex
+**Overall: 5/10 — not ready.** The question is practical, the negative DIAL pilot is reported candidly, and the frozen-policy design is a reasonable response to difficult inference problems. I do not regard the intentionally absent JudgeBench results as a flaw in a preregistration paper. My reservation is that the submitted protocol is not yet specified tightly enough to serve as the decision-grade test it promises: its inferential assumptions, comparator scope, operating characteristics, and audit trail need clarification.
+
+**HKUSTDial idea-evaluator scores** *(my judgment, not validated measurements)*:
+
+| Dimension | Score | Assessment |
+|---|---:|---|
+| Higher | 6/10 | Accuracy against external labels is a meaningful target, but real evidence for an improvement is not yet available. |
+| Faster | 4/10 | The sequential policy could reduce calls, but its final comparison remains descriptive and the pilot did not establish an advantage over a cheaper static reference. |
+| Stronger | 6/10 | Freezing policies and stating inconclusive outcomes strengthen interpretation; the conditional inference still needs assumptions and fuller validation. |
+| Cheaper | 5/10 | A small anchor budget is plausible, but the study does not yet establish a favorable total cost once labeling, training calls, and backend differences are counted. |
+| Broader | 4/10 | The planned result concerns one benchmark, one trained panel, and objective pairwise correctness; transfer to other tasks is uncertain. |
+
+I could not access the local idea-evaluator skill file in this environment, so these are my assessments using the five requested dimensions rather than a claim to have applied that skill’s full rubric.
+
+**Top six weaknesses, ranked**
+
+1. **The inference guarantee is stated too strongly.** Freezing the policy prevents test-set tuning; it does not by itself make held-out questions independent draws or guarantee bootstrap validity. Fixed benchmark composition, shared source material, and backend drift can create dependence or limit the population to which inference applies. The cyclic comparator also depends on item index, so its assignment must be included in the estimand.  
+   **Fix:** State the conditional estimand and sampling assumptions explicitly, identify the target population, describe the stratified bootstrap and its weighting, and assess possible higher-level clusters and time effects. Present the interval as conditional on the trained policies and the assumed sampling model.
+
+2. **“Best label-free rule” exceeds what the comparison can establish.** Beating P2 and P4 would beat two specified rules, not the best possible label-free design. Neither is clearly the operational implementation of the variance-based design tools used to motivate the paper, and a strong single judge or repeated-call panel might be a relevant alternative.  
+   **Fix:** Change the central claim to “both prespecified label-free comparators.” Explain why P2 and P4 are meaningful choices, and add strong, prespecified label-free references where the frozen protocol permits. Clearly label any later additions exploratory.
+
+3. **The decision rule does not test a three-point superiority margin.** As written, the one-sided test appears to test a null of no gain; requiring the observed estimate to reach three points does not establish that the true gain is at least three points. The futility rule addresses a different question.  
+   **Fix:** State the null hypotheses and interval construction algebraically. If the desired conclusion is “evidence of any gain, with an observed gain of at least three points,” say exactly that. If the desired conclusion is “a gain exceeding three points,” test against that margin and revise the power analysis accordingly. Explain the intersection-union test and simultaneous interpretation of the futility bounds.
+
+4. **The operating-characteristics evidence is too thin for the strength of the validity language.** Zero false declarations in 200 SYNTHETIC replicates does not demonstrate zero risk; even with independent replicates, its approximate 95% upper bound is about 1.5%. The 300-replicate estimate of 64% power also has material Monte Carlo uncertainty. The reported 91–96% coverage needs context relative to its nominal level and simulation uncertainty.  
+   **Fix:** Publish the generator, scenario parameters, conditional-truth calculation, replicate counts, Monte Carlo intervals, and the complete outcome table, including superiority, futility, and inconclusive rates. Expand stress tests for correlated errors, small strata, missingness, position effects, and backend drift. Explain why the 64% and roughly 80% SYNTHETIC power figures refer to different simulations or effect sizes.
+
+5. **The practical cost comparison is incomplete.** Four requested cells are not necessarily comparable in price or latency across a hosted reasoning model, another API, and a local 3B model. The anchor-based method also needs labels and training-stage calls. P6’s comparator is described using its *realised* mean calls, which could introduce test-dependent choices unless the matching procedure is fixed in advance.  
+   **Fix:** Report calls, tokens, monetary cost, latency, labeling effort, and amortization over deployment volume. Specify exactly how P6’s comparator is constructed and frozen; if matching uses held-out outcomes or cost estimates, explain the consequences and keep the contrast descriptive until validated.
+
+6. **The preregistration and DIAL pilot are not sufficiently auditable from the draft.** The manuscript reports a post-freeze inspection of per-cell anchor accuracy and technical amendments, but does not make clear what happened before each freeze, who saw which information, or whether anything changed afterward. DIAL-v1’s “100 question-level splits and 150 anchors,” bootstrap construction, test-selected comparators, and interval type are difficult to reconstruct.  
+   **Fix:** Provide a dated, versioned protocol and amendment timeline, freeze hashes, access log, and a reproducible DIAL analysis with precise units and interval definitions. Distinguish what was prespecified from what was selected after inspection. Anchor inspection is not automatically test leakage, but readers need enough detail to assess its effect.
+
+**Claims that look unsupported or overstated**
+
+- **“Swapping the response order cancels a fixed position preference.”** This requires a model of position effects and an aggregation rule under which cancellation holds. In particular, two discrete votes with half credit on ties do not generally remove all position-induced error. Qualify it as a potential mitigation under stated assumptions.
+- **“Because the policies are fixed … differences are independent draws … and a stratified bootstrap … is valid.”** Fixed policies alone establish neither independence nor bootstrap validity. State the additional assumptions.
+- **“No false superiority declarations.”** Accurate as a finite SYNTHETIC simulation observation if all counts are reported, but do not let it imply zero false-positive probability.
+- **“Screens for gains of about 5 points or more.”** This is scenario- and variance-dependent: the paper itself gives larger 80%-power thresholds for higher paired standard deviations. Attach the SD and simulation conditions.
+- **“A cheaper static design matched P6.”** The reported point estimates or uncertainty for that comparison are not given, and P1’s selection uses anchors. Show the matched-cost contrast and interval, or say P1 achieved similar observed performance.
+- **“Objective labels” and “independent questions.”** JudgeBench is designed around objectively checkable correctness, but label correctness and independence are not guaranteed by deduplicating exact question text. Qualify both and describe checks for shared underlying material.
+
+**Citation-use problems**
+
+- **Norman et al.** appears to support a narrower proposition than the introduction implies. The paper discusses exact-match agreement with reference labels overstating chance-corrected discrimination and documents reliability–bias tensions; that does not directly establish that the particular *between-call agreement* optimized by P4 is unrelated to correctness. The general distinction is sound, but the sentence should separate these claims. [Norman et al., *Reliability without Validity*](https://escholarship.org/content/qt5gx838hq/qt5gx838hq.pdf)
+- **Saha et al.** explicitly concerns adaptive allocation under a limited judging budget, but grouping it with methods that choose among *repetition, response order, rubric, and judge* using pilot variance components appears too broad. Describe its specific allocation problem separately. [Saha et al., *LLM-as-a-Judge on a Budget*](https://proceedings.mlr.press/v300/saha26a.html)
+- **DIAL panel count:** the draft says 22 judges, while the cited DIAL abstract reports **21 LLM judges**. This may be a version or counting difference rather than an error; reconcile the panel release and explain whether a non-LLM judge or additional model accounts for it. [Cai et al., *DIAL*](https://arxiv.org/abs/2609.31215)
+- The supplied excerpt does not include `references.bib`. I could not reliably map or verify every citation key or inspect every cited full text. The remaining citation uses—including the exact optimality conditions attributed to CyclicJudge—are **UNVERIFIED**, rather than presumed incorrect.
+
+**What a reader still needs**
+
+The full prompts and decoding settings; precise A/B token handling for Qwen; missing and failed-call rules; anchor selection and inner-fold construction; the seeded split and source strata; model versions and availability; the exact bootstrap, p-value, and confidence-bound algorithms; and the frozen analysis and protocol artifacts. A compact table mapping each claim to its estimand, comparator, budget, decision rule, and interpretation would make the design much easier to evaluate. The submitted paper should also identify an immutable, accessible repository or archival record so that the stated hashes and preregistration can actually be checked.
+tokens used
+39,670
+**Overall: 5/10 — not ready.** The question is practical, the negative DIAL pilot is reported candidly, and the frozen-policy design is a reasonable response to difficult inference problems. I do not regard the intentionally absent JudgeBench results as a flaw in a preregistration paper. My reservation is that the submitted protocol is not yet specified tightly enough to serve as the decision-grade test it promises: its inferential assumptions, comparator scope, operating characteristics, and audit trail need clarification.
+
+**HKUSTDial idea-evaluator scores** *(my judgment, not validated measurements)*:
+
+| Dimension | Score | Assessment |
+|---|---:|---|
+| Higher | 6/10 | Accuracy against external labels is a meaningful target, but real evidence for an improvement is not yet available. |
+| Faster | 4/10 | The sequential policy could reduce calls, but its final comparison remains descriptive and the pilot did not establish an advantage over a cheaper static reference. |
+| Stronger | 6/10 | Freezing policies and stating inconclusive outcomes strengthen interpretation; the conditional inference still needs assumptions and fuller validation. |
+| Cheaper | 5/10 | A small anchor budget is plausible, but the study does not yet establish a favorable total cost once labeling, training calls, and backend differences are counted. |
+| Broader | 4/10 | The planned result concerns one benchmark, one trained panel, and objective pairwise correctness; transfer to other tasks is uncertain. |
+
+I could not access the local idea-evaluator skill file in this environment, so these are my assessments using the five requested dimensions rather than a claim to have applied that skill’s full rubric.
+
+**Top six weaknesses, ranked**
+
+1. **The inference guarantee is stated too strongly.** Freezing the policy prevents test-set tuning; it does not by itself make held-out questions independent draws or guarantee bootstrap validity. Fixed benchmark composition, shared source material, and backend drift can create dependence or limit the population to which inference applies. The cyclic comparator also depends on item index, so its assignment must be included in the estimand.  
+   **Fix:** State the conditional estimand and sampling assumptions explicitly, identify the target population, describe the stratified bootstrap and its weighting, and assess possible higher-level clusters and time effects. Present the interval as conditional on the trained policies and the assumed sampling model.
+
+2. **“Best label-free rule” exceeds what the comparison can establish.** Beating P2 and P4 would beat two specified rules, not the best possible label-free design. Neither is clearly the operational implementation of the variance-based design tools used to motivate the paper, and a strong single judge or repeated-call panel might be a relevant alternative.  
+   **Fix:** Change the central claim to “both prespecified label-free comparators.” Explain why P2 and P4 are meaningful choices, and add strong, prespecified label-free references where the frozen protocol permits. Clearly label any later additions exploratory.
+
+3. **The decision rule does not test a three-point superiority margin.** As written, the one-sided test appears to test a null of no gain; requiring the observed estimate to reach three points does not establish that the true gain is at least three points. The futility rule addresses a different question.  
+   **Fix:** State the null hypotheses and interval construction algebraically. If the desired conclusion is “evidence of any gain, with an observed gain of at least three points,” say exactly that. If the desired conclusion is “a gain exceeding three points,” test against that margin and revise the power analysis accordingly. Explain the intersection-union test and simultaneous interpretation of the futility bounds.
+
+4. **The operating-characteristics evidence is too thin for the strength of the validity language.** Zero false declarations in 200 SYNTHETIC replicates does not demonstrate zero risk; even with independent replicates, its approximate 95% upper bound is about 1.5%. The 300-replicate estimate of 64% power also has material Monte Carlo uncertainty. The reported 91–96% coverage needs context relative to its nominal level and simulation uncertainty.  
+   **Fix:** Publish the generator, scenario parameters, conditional-truth calculation, replicate counts, Monte Carlo intervals, and the complete outcome table, including superiority, futility, and inconclusive rates. Expand stress tests for correlated errors, small strata, missingness, position effects, and backend drift. Explain why the 64% and roughly 80% SYNTHETIC power figures refer to different simulations or effect sizes.
+
+5. **The practical cost comparison is incomplete.** Four requested cells are not necessarily comparable in price or latency across a hosted reasoning model, another API, and a local 3B model. The anchor-based method also needs labels and training-stage calls. P6’s comparator is described using its *realised* mean calls, which could introduce test-dependent choices unless the matching procedure is fixed in advance.  
+   **Fix:** Report calls, tokens, monetary cost, latency, labeling effort, and amortization over deployment volume. Specify exactly how P6’s comparator is constructed and frozen; if matching uses held-out outcomes or cost estimates, explain the consequences and keep the contrast descriptive until validated.
+
+6. **The preregistration and DIAL pilot are not sufficiently auditable from the draft.** The manuscript reports a post-freeze inspection of per-cell anchor accuracy and technical amendments, but does not make clear what happened before each freeze, who saw which information, or whether anything changed afterward. DIAL-v1’s “100 question-level splits and 150 anchors,” bootstrap construction, test-selected comparators, and interval type are difficult to reconstruct.  
+   **Fix:** Provide a dated, versioned protocol and amendment timeline, freeze hashes, access log, and a reproducible DIAL analysis with precise units and interval definitions. Distinguish what was prespecified from what was selected after inspection. Anchor inspection is not automatically test leakage, but readers need enough detail to assess its effect.
+
+**Claims that look unsupported or overstated**
+
+- **“Swapping the response order cancels a fixed position preference.”** This requires a model of position effects and an aggregation rule under which cancellation holds. In particular, two discrete votes with half credit on ties do not generally remove all position-induced error. Qualify it as a potential mitigation under stated assumptions.
+- **“Because the policies are fixed … differences are independent draws … and a stratified bootstrap … is valid.”** Fixed policies alone establish neither independence nor bootstrap validity. State the additional assumptions.
+- **“No false superiority declarations.”** Accurate as a finite SYNTHETIC simulation observation if all counts are reported, but do not let it imply zero false-positive probability.
+- **“Screens for gains of about 5 points or more.”** This is scenario- and variance-dependent: the paper itself gives larger 80%-power thresholds for higher paired standard deviations. Attach the SD and simulation conditions.
+- **“A cheaper static design matched P6.”** The reported point estimates or uncertainty for that comparison are not given, and P1’s selection uses anchors. Show the matched-cost contrast and interval, or say P1 achieved similar observed performance.
+- **“Objective labels” and “independent questions.”** JudgeBench is designed around objectively checkable correctness, but label correctness and independence are not guaranteed by deduplicating exact question text. Qualify both and describe checks for shared underlying material.
+
+**Citation-use problems**
+
+- **Norman et al.** appears to support a narrower proposition than the introduction implies. The paper discusses exact-match agreement with reference labels overstating chance-corrected discrimination and documents reliability–bias tensions; that does not directly establish that the particular *between-call agreement* optimized by P4 is unrelated to correctness. The general distinction is sound, but the sentence should separate these claims. [Norman et al., *Reliability without Validity*](https://escholarship.org/content/qt5gx838hq/qt5gx838hq.pdf)
+- **Saha et al.** explicitly concerns adaptive allocation under a limited judging budget, but grouping it with methods that choose among *repetition, response order, rubric, and judge* using pilot variance components appears too broad. Describe its specific allocation problem separately. [Saha et al., *LLM-as-a-Judge on a Budget*](https://proceedings.mlr.press/v300/saha26a.html)
+- **DIAL panel count:** the draft says 22 judges, while the cited DIAL abstract reports **21 LLM judges**. This may be a version or counting difference rather than an error; reconcile the panel release and explain whether a non-LLM judge or additional model accounts for it. [Cai et al., *DIAL*](https://arxiv.org/abs/2609.31215)
+- The supplied excerpt does not include `references.bib`. I could not reliably map or verify every citation key or inspect every cited full text. The remaining citation uses—including the exact optimality conditions attributed to CyclicJudge—are **UNVERIFIED**, rather than presumed incorrect.
+
+**What a reader still needs**
+
+The full prompts and decoding settings; precise A/B token handling for Qwen; missing and failed-call rules; anchor selection and inner-fold construction; the seeded split and source strata; model versions and availability; the exact bootstrap, p-value, and confidence-bound algorithms; and the frozen analysis and protocol artifacts. A compact table mapping each claim to its estimand, comparator, budget, decision rule, and interpretation would make the design much easier to evaluate. The submitted paper should also identify an immutable, accessible repository or archival record so that the stated hashes and preregistration can actually be checked.

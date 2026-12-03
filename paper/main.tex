@@ -24,11 +24,11 @@
 \begin{abstract}
 A practitioner who wants to judge pairs of responses with several LLM calls has many ways to spend them: repeat one judge, swap the response order, change the rubric, or add another judge.
 Variance-based design tools choose among these using agreement between calls, without looking at any correct answer.
-We ask whether a small labelled anchor set, about 60 items, lets a designer pick a better fixed panel than the best label-free rule at the same number of calls, and whether routing items sequentially by vote margin adds anything.
+We ask whether a small labelled anchor set, about 60 items, lets a designer pick a better fixed panel than two prespecified label-free rules at the same number of calls, and whether routing items sequentially by vote margin adds anything.
 We define twelve cells (three judges, two rubrics, two response orders), a family of seven selection policies, and an anchor-selected comparator A$^\ast$.
 Inference uses sample splitting: policies are fitted on 100 items, frozen and hashed, and only then scored on 427 held-out items, which makes a stratified bootstrap valid for the trained policies.
-We preregister one primary hypothesis, that A$^\ast$ beats both a label-free cyclic panel and a label-free consistency panel by at least 3 points of accuracy on JudgeBench, with a one-sided 2.5\% test.
-In SYNTHETIC simulations the test has no false superiority declarations and about 64\% power when one cell is strong, and it can only screen for gains of about 5 points or more.
+We preregister one primary hypothesis, that A$^\ast$ beats both a label-free cyclic panel and a label-free consistency panel on JudgeBench, with a one-sided 2.5\% test and an observed gain of at least 3 points of accuracy.
+In SYNTHETIC simulations the test declared superiority in at most 0.3\% of null replicates and had about 64\% power when one cell is strong; at the paired standard deviations we measured it can only screen for gains of about 4 to 7 points.
 A first real-data test on a human-preference panel (DIAL-v1) did not support anchor selection: it trailed a label-free consistency rule by $0.55$ points (interval $-2.02$ to $+0.94$).
 The paper reports the design, its operating characteristics, and the preregistered decision rules, so that the JudgeBench result is interpretable whichever way it falls.
 \end{abstract}
@@ -37,15 +37,15 @@ The paper reports the design, its operating characteristics, and the preregister
 LLM judges decide which of two responses is better, and their cost scales with the number of calls.
 A designer with a fixed number of calls per item has real choices.
 Repeating one judge averages call noise but leaves the judge's systematic error in place \citep{zhu2026cyclicjudge}.
-Swapping the response order cancels a fixed position preference.
+Swapping the response order can offset a fixed position preference when votes are aggregated symmetrically.
 Changing the rubric or the judge changes which errors are shared.
-Existing design tools pick among such options by estimating variance components from a pilot, then allocating calls to minimise the variance of a benchmark mean \citep{messing2026hidden,saha2026budget,feng2026secondorder}.
+Existing design tools estimate variance components from a pilot and allocate calls to minimise the variance of a benchmark mean \citep{messing2026hidden,feng2026secondorder}, or allocate repeated calls adaptively \citep{saha2026budget}.
 Those tools do not look at any correct answer.
-Agreement between calls is then the quantity being optimised, and agreement is not correctness \citep{norman2026reliability}.
+Agreement between calls is then the quantity being optimised. Agreement with reference labels is known to overstate judge discrimination \citep{norman2026reliability}; our label-free comparator P4 goes further and ranks panels by between-call consistency, whose link to correctness is exactly what we test.
 
 This paper asks a narrower and testable question.
 Suppose the designer can spend a small label budget, a few dozen items with known answers, to \emph{choose which cells to call}.
-Does that beat the best rule that uses no labels, at the same number of calls per item?
+Does that beat label-free rules at the same number of calls per item? We test two specific ones, not the best possible label-free design.
 A second question concerns routing: after two calls, should the designer call more cells only when the votes are close?
 
 Each ingredient of an answer exists in prior work.
@@ -65,7 +65,7 @@ The test is deliberately modest in power, and we state what it can and cannot re
 \paragraph{Variance-based judge design.}
 \citet{messing2026hidden} fit a mixed-effects model to a pilot and project the variance of a benchmark mean under alternative allocations of items, prompts, replicates and judges.
 \citet{feng2026secondorder} decompose verdict variability into prompt, order and call terms for LLM judges and use the decomposition to compare designs.
-\citet{saha2026budget} allocate repeated calls across items with a variance-adaptive bandit.
+\citet{saha2026budget} allocate a fixed number of repeated calls of one judge across items with a variance-adaptive bandit; they do not choose among rubrics, orders or judges.
 \citet{zhu2026cyclicjudge} show that assigning judges to scenarios in round-robin order is optimal for a fixed panel when judge offsets are additive.
 All of these target the precision of a judge's own score or of a panel mean.
 We target per-pair agreement with an external answer.
@@ -132,7 +132,8 @@ P6 is compared with a static comparator of equal average cost: A$^\ast$ at $\lfl
 A fixed, seeded, source-stratified ordering of the 527 units defines a training set of the first 100 units, of which 60 are labelled anchors, and a test set of the other 427.
 Every policy is trained once on the training units, serialised, and hashed before any test unit is called.
 The test units are then scored with the frozen policies.
-Because the policies are fixed at scoring time, the held-out per-unit differences are independent draws given the trained policies, and a stratified bootstrap over test units (10{,}000 resamples, strata by source) is valid for the claim about \emph{these trained policies}.
+Fixing the policies removes tuning on the test set. For the bootstrap to be valid we additionally assume that, given the trained policies, per-unit differences are exchangeable within source strata. Units are unique question texts, but questions drawn from the same underlying material could be dependent, and backend behaviour could drift over a multi-day run; we check neither beyond source strata and the call log.
+Under these assumptions a stratified bootstrap over test units (10{,}000 resamples, strata by source) gives an interval for the accuracy difference of \emph{these trained policies} on the benchmark's population of questions.
 The claim is not about the average of the training procedure over training sets.
 
 We chose this design after simulation, not before.
@@ -142,16 +143,16 @@ Sample splitting met the validity criteria (false superiority 0 to 0.3\%, covera
 
 \section{Preregistered Protocol on JudgeBench}\label{sec:protocol}
 \paragraph{Hypothesis and rules.}
-The single primary hypothesis is that A$^\ast$ beats \emph{both} P2 and P4 at $b=4$, tested as an intersection-union one-sided test at 2.5\% with no multiplicity adjustment.
+Let $\Delta_2$ and $\Delta_4$ be the true accuracy differences of A$^\ast$ over P2 and P4 at $b=4$. The null is $\max(\Delta_2,\Delta_4)\le 0$ against the alternative that both are positive, tested as an intersection-union one-sided test at 2.5\% (the larger of the two bootstrap $p$-values) with no multiplicity adjustment.
 The smallest effect of interest is $\delta=3$ points of accuracy.
-\emph{Superior}: $p\le 2.5\%$ and the smaller point estimate is at least $\delta$.
+\emph{Superior}: $p\le 2.5\%$ and the smaller point estimate is at least $\delta$. This is evidence of a positive gain whose observed size reaches $\delta$; it is not a test that the true gain exceeds $\delta$.
 \emph{Futile}: not superior and the one-sided 97.5\% upper bound is below $\delta$ against either comparator.
 \emph{Inconclusive}: neither.
 Futility bounds a gain, not a harm, so we also report the lower bounds.
 The sequential-versus-static contrast (P6) is descriptive until its final comparator has been simulated, so it carries no decision label.
 
 \paragraph{Stages and budget.}
-Calls are logged append-only and resumable, keyed by (stage, unit, cell, repeat nonce), with a hard cap per stage and per backend.
+We count calls, not money or latency, although cost differs across a hosted reasoning model, another API and a local 3B model; a cost comparison including labelling and training calls is outside this paper. Calls are logged append-only and resumable, keyed by (stage, unit, cell, repeat nonce), with a hard cap per stage and per backend.
 Stage A (5 units) and B (25 units) are technical gates on parse rate and availability, with no accuracy criterion.
 Stage C1 completes the 100 training units, after which the policies are frozen and hashed.
 Stage C2 runs the 427 test units.
@@ -174,22 +175,22 @@ A fixed-pair power calculation at $N=427$ gives the following.
 With a paired SD of $0.27$ (the smallest we measured on DIAL data) the standard error is $1.3$ points and $80\%$ power needs a true gain of $4.1$ points.
 With an SD of $0.36$ it is $5.4$ points, and with $0.49$ it is $7.3$ points.
 At a true gain of exactly $\delta=3$ points, superiority has probability at most $0.50$ by construction, because it requires an estimate of at least $3$.
-The full-procedure simulation (200 replicates, three scenarios) shows that the rules declare no superiority when there is no gain, and that a large anchor advantage is found about 80\% of the time when one cell is strong.
-The realistic reading is that the test screens for gains of about 5 points or more over the best label-free design.
+The full-procedure cross-fitting simulation (200 replicates, three scenarios) declared no superiority in the null scenario (0 of 200; a 95\% upper bound of about 1.5\%) and found a large anchor advantage 81\% of the time when one cell is strong. The 64\% quoted above is for the final sample-splitting design (100/427, 300 replicates) in the same strong-cell scenario; Monte Carlo error on these rates is a few points.
+The realistic reading is that for paired SDs of 0.27 to 0.49 the test screens for gains of about 4 to 7 points over the two label-free comparators.
 A gain near 3 points is detected roughly a quarter to a third of the time, and the most frequent outcome in a weak-gain world is ``inconclusive''.
 
 \section{A First Real-Data Test: DIAL-v1}\label{sec:dial}
-Before JudgeBench we ran the same policy family on the DIAL MT-Bench panel \citep{cai2026dial}: 22 judges, two orders, human-majority labels with ties, 100 question-level splits and 150 anchors.
+Before JudgeBench we ran the same policy family on the DIAL MT-Bench panel \citep{cai2026dial}: 22 judge columns in the released data (the DIAL paper reports 21 LLM judges), two orders, human-majority labels with ties, 100 question-level splits and 150 anchors.
 This test was exploratory and used a different protocol (DIAL-v1), a cluster bootstrap over 80 questions, and 3-way agreement.
 At $b=4$ the anchor-selected static design (P3) trailed the label-free consistency rule (P4) by $0.55$ points (interval $-2.02$ to $+0.94$), and sequential routing (P6) exceeded P3 by $0.24$ points (interval $-0.36$ to $+0.84$) while using 2.89 calls instead of 4.
-The best single judge in both orders (P1, two calls) already reached 0.654, so a cheaper static design matched P6.
+The best single judge in both orders (P1, two calls) already reached 0.654 against 0.651 for P6 (observed values, no interval computed, and P1's judge was chosen with anchors), so a cheaper static design matched P6 in observed accuracy.
 Neither pre-declared rule was met.
 We read this as ``not supported on this dataset'', not as a refutation: the panel has ties in 30\% of human labels, no repeat or rubric variation, and DIAL-v1 chose its comparators with test accuracy, which JudgeBench corrects by fixing P2 and P4 in advance.
 A descriptive check on the same panel found that where at least 90\% of cells agree (9.2\% of records), the consensus matches the human label 95.5\% of the time, so we found no confident-but-wrong regime to study there.
 
 \section{Limitations}\label{sec:limits}
 One benchmark and one three-judge panel, one of which is a 3B local model.
-JudgeBench labels are objective for checkable questions but were not re-audited, and a late-2024 benchmark may be contaminated.
+JudgeBench labels are objective for checkable questions but were not re-audited, independence of questions is assumed after exact-text deduplication, and a late-2024 benchmark may be contaminated.
 The power analysis rests on our own generator, whose parameters are not fitted to real judges.
 The test set has 427 units, so the preregistered test cannot resolve effects near 3 points.
 Training uses 100 units and 60 anchors, so the trained policies can land anywhere: in the heterogeneous synthetic scenario the conditional truth for A$^\ast$ versus P4 had a standard deviation of 5.4 points across training sets, and our claim is about the one trained set.
