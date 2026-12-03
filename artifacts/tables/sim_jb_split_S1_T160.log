@@ -1,0 +1,62 @@
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+C:\Users\nigel\Desktop\ACL-27\judgedesign\scripts\sim_jb_vfix.py:27: RuntimeWarning: invalid value encountered in scalar divide
+  p = {k: float(norm.sf(est[i] / se[i])) for i, k in enumerate(("i_P2", "i_P4", "ii"))}
+{
+ "scenario": "S1",
+ "reps": 300,
+ "train": 160,
+ "test": 367,
+ "mean_conditional_truth_pp": {
+  "i_P2": 8.049249999999999,
+  "i_P4": 1.3331944444444446,
+  "ii": 1.4293850416666654
+ },
+ "sd_conditional_truth_pp": {
+  "i_P2": 2.3350072651366074,
+  "i_P4": 5.427695970255215,
+  "ii": 1.674117847103043
+ },
+ "mean_se_pp": {
+  "i_P2": 2.2377902403280845,
+  "i_P4": 1.7615842753182742,
+  "ii": 1.4010454797388603
+ },
+ "coverage_of_conditional_truth_95": {
+  "i_P2": 0.96,
+  "i_P4": 0.9533333333333334,
+  "ii": 0.9333333333333333
+ },
+ "P_superior": {
+  "i": 0.24,
+  "ii": 0.18
+ },
+ "P_superior_i_when_conditional_truth_not_positive": 0.0,
+ "P_futile": {
+  "i": 0.48,
+  "ii": 0.33
+ },
+ "outcome_rates": {
+  "O1": 0.04,
+  "O2": 0.2,
+  "O3": 0.13,
+  "O4": 0.63
+ },
+ "share_P5": 0.44666666666666666
+}

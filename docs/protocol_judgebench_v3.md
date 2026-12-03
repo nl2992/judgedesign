@@ -1,8 +1,16 @@
 # Protocol JB-v3: objective-correctness judge panel with own calls (DRAFT, not frozen)
 
-**Status: DRAFT 2026-12-02 (not ready to freeze: the inference procedure fails its simulation, section 8), supersedes v2** after the second independent review (review-stage/JB_V2_REVIEW_terra_medium.md, verdict REWORK). No LLM call has been made. Freezing means: Nige answers section 13, the file is hashed (sha256 prefix in docs/decision_log.md), the analysis code is hashed with it, and only then does any LLM call happen. Amendments after freezing are technical only (section 6).
+**Status: DRAFT 2026-12-02 (primary inference switched to sample splitting after three cross-fitting variants failed their simulations, section 8; power about 0.6 at a 5 pp gain; needs a third review before freezing), supersedes v2** after the second independent review (review-stage/JB_V2_REVIEW_terra_medium.md, verdict REWORK). No LLM call has been made. Freezing means: Nige answers section 13, the file is hashed (sha256 prefix in docs/decision_log.md), the analysis code is hashed with it, and only then does any LLM call happen. Amendments after freezing are technical only (section 6).
 
 **What this is.** DIAL-v1 could not test repeats or rubric variants and used human-majority labels with ties. JB-v3 asks the same two questions on a panel with objective labels and our own calls. It reuses the DIAL-v1 policy family, not its exact test. It is a screening test: it can detect effects of about 4 to 7 pp and can sometimes rule out gains of 3 pp or more, but it cannot resolve effects near 2 pp (section 8).
+
+## Results so far (all SYNTHETIC; no LLM call has been made; details in section 8 and docs/decision_log.md)
+- **Data check (real files):** JudgeBench has 619 usable pairs but only 527 independent questions; the correct answer is shown first in 53 to 55% of pairs; the correct response is the longer one in only 44 to 46%.
+- **Independent reviews of the draft:** two Codex reviews (gpt-6.1-terra, medium) both returned REWORK; the issues they raised are fixed in v3 or listed as open.
+- **Paired SDs measured on DIAL-v1 data:** 0.27 to 0.49 (not the 0.30 assumed), which sets the power limits.
+- **Inference simulations:** four cross-fitting variants and sample splitting were compared against pre-set criteria. Cross-fitting with a unit-level bootstrap gave false positives (18% in S1), a full-pipeline bootstrap had 7% power in S2, and adding anchor-draw variance still failed (7% false positives in S1, 60% power in S2). **Sample splitting (100 train / 427 test) is valid (coverage 0.91 to 0.96, false superiority 0 to 0.3%) with 64% power in S2.** The 70% power target is not met.
+- **What the test can do:** screen for gains of about 5 pp or more over the best label-free design; a 3 pp gain is caught roughly 25 to 30% of the time.
+- **Not done:** third review, runner, real-data analysis, DIAL-v1 re-run with fixed comparators.
 
 ## 1. Data (verified 2026-12-02 against the files; label quality taken from the dataset card and paper, not independently audited)
 - JudgeBench, HF `ScalerLab/JudgeBench`, revision `57dd5e0b9817d07f05ec8f45a91b2ce1e310e308`, MIT, not gated. `data/gpt-*.jsonl` (350 pairs) and `data/claude-*.jsonl` (270 pairs) in `data/raw/judgebench/` (gitignored). sha256 prefixes: gpt `d5106306b38d`, claude `3b70504588e4`, README `4574f6ad5bb5`.
@@ -35,9 +43,10 @@ All tie-breaks pick the lowest index. Unit index i = position in the frozen, see
 Known degeneracy: with binary picks and 0.5 tie credit, a two-cell ensemble's credit equals the mean of its two cells, so greedy selection has nothing to exploit at b = 2; b = 2 is secondary.
 
 ## 4. Splits, anchors and inference
-- **Cross-fitting.** 5 folds by unit (stratified by source, fixed seeds). For each fold every policy is built from the other four folds only, then scored on the held-out fold. Repeat with R = 5 fold assignments (fresh anchors each time) and average per unit; this reduces training noise only, the effective sample is 527.
-- **Anchors.** 60 labelled units drawn from the training folds in each fit (sensitivity 30, 100). Label-free policies get none.
-- **Primary inference: UNRESOLVED (see section 8).** The draft procedure below was too conservative in simulation; the replacement must pass the acceptance criteria in section 8 before freezing. Draft procedure: full-pipeline bootstrap. Resample the 527 units with replacement (B = 2,000 for the real analysis), keep duplicates of a unit in the same fold, and **rerun everything** (folds, anchor draws, A\* selection, rankings, m, all policies, realised cost c) on each resample with R = 1. The bootstrap distribution of each contrast gives the p-values and bounds. Reason: a bootstrap of already-cross-fitted per-unit scores under-covers when anchor selection is noisy (section 8), but this draft over-corrects. Point estimates come from the R = 5 analysis.
+- **Primary design: sample splitting (replaces cross-fitting for decisions).** A fixed, seeded, source-stratified list orders the 527 units. **Training set = the first 100 units** (60 are the labelled anchors, drawn by seed; the other 40 contribute unlabelled picks only); **test set = the other 427 units.** Every policy (P0 to P6, A\*) is trained **once** on the training units and then **frozen and hashed before any test unit is run**. Test units are scored with the frozen policies. Because the policies are fixed when the test is scored, inference is **conditional on the trained policies** and a plain unit-level bootstrap of the held-out per-unit differences (B = 10,000) is valid; the claim made is about these trained policies, not about the training procedure's average over training sets.
+- **Why not cross-fitting for decisions.** In simulation (section 8) a unit-level bootstrap of cross-fitted scores gave 18% false superiority, a full-pipeline bootstrap had almost no power (7%), and adding an anchor-noise variance term still failed the acceptance criteria (7% false superiority in S1, 60% power in S2). Cross-fitting with R = 5 repetitions stays as a secondary, descriptive point estimate (no decisions) because it uses all 527 units.
+- **Anchors.** 60 labelled units from the training set (sensitivity: 30 and 100 with a training set of 100 and 140 units). Label-free policies get none and use all training units' unlabelled picks.
+- **Inference uses no selection on test data.** A\*'s choice between P3 and P5 uses inner 5-fold cross-validation on the 60 anchors only.
 - **Comparators are fixed in advance.** Test (i) compares A\* with P2 and with P4 separately; test (ii) compares P6 with its cost-matched static comparator.
 
 ## 5. Decision rules (b = 4; one smallest effect of interest delta = 3 pp for both superiority and futility)
@@ -54,9 +63,10 @@ Append-only, resumable logs in `artifacts/runs/<run_id>/` with a manifest (backe
 
 | Stage | Units | Planned calls | Cap | Purpose |
 |---|---|---|---|---|
-| A | first 5 of a fixed seeded list | 60 (first 20 = smoke) | 80 | parse rate, empties, latency, throughput |
-| B | next 25 | 300 | 360 | technical gate |
-| C | remaining 497 | 5,964 | 6,300 | main panel |
+| A | first 5 of the training list | 60 (first 20 = smoke) | 80 | parse rate, empties, latency, throughput |
+| B | next 25 of the training list | 300 | 360 | technical gate |
+| C1 | remaining 70 training units | 840 | 900 | finish training set; **freeze and hash policies after C1** |
+| C2 | 427 test units | 5,124 | 5,400 | test panel, run only after the freeze |
 | D | 120 units, stratified by source, chosen before any run | 1,440 | 1,500 | second draw of all 12 cells |
 | **Total** | 527 (+120 repeats) | **7,764** | **8,240** | |
 
@@ -91,19 +101,22 @@ Same cells, anchors and (matched) cost for all policies; label-free policies get
 
 Readings (synthetic; not evidence about real judges): (1) the rules do not declare superiority when there is no gain (S0: 0.00 for test (i)); (2) a real, large anchor advantage is found about 80% of the time (S2); (3) the unit-level bootstrap on cross-fitted scores under-covers, to 0.62 for the A\* versus P4 contrast (this table), because anchor-selection noise is not resampled; the full-pipeline alternative over-corrects (next paragraph); (4) P6's true matched-cost gain in these generators is +2 pp at best, below delta, so O1 essentially cannot occur; (5) a frequent outcome is O4 (unresolved), as the power section predicts.
 
-**Inference check (SYNTHETIC; 60 replicates per scenario, B = 100 resamples, R = 1; artifacts/tables/sim_jb_S1_full.json and sim_jb_S2_full.json).** Neither bootstrap is adequate yet.
+**Inference candidates (SYNTHETIC; scripts/sim_jb.py, sim_jb_vfix.py, sim_jb_split.py; artifacts/tables/sim_jb_*.json).** Acceptance criteria set before the last two runs: false superiority for test (i) <= 2.5% in S0 and S1, power for test (i) >= 70% in S2, coverage of the relevant truth near 95%.
 
-| Bootstrap | S1: false "superior" for test (i) (truth: A\* vs P4 about -0.5 pp) | S2: "superior" for test (i) (truth: +14.3 pp vs P2, +4.4 pp vs P4) | 95% coverage S1 / S2 (i-P4) |
-|---|---|---|---|
-| Unit-level, cross-fitted scores | 0.18 | 0.80 | 0.38 / 0.87 |
-| Full pipeline rerun on each resample | 0.00 | **0.07** | 0.98 / 1.00 |
+| Candidate | S0 false superior (i) | S1 false superior (i) | S2 superior (i), truth +14.3 / +4.6 pp | coverage of truth (i-P4) | verdict |
+|---|---|---|---|---|---|
+| Unit-level bootstrap of cross-fitted scores (200 reps) | 0.00 | 0.11 (0.18 in a 60-rep run) | 0.81 | 0.94 / 0.62 / 0.82 (S0/S1/S2) | too narrow: false positives |
+| Full-pipeline bootstrap, B = 100 (60 reps) | n/a | 0.00 | 0.07 | 0.98 / 1.00 (S1/S2) | too wide: no power |
+| Unit bootstrap + anchor-draw variance (100 reps, R = 20) | 0.00 | 0.07 | 0.60 | 1.00 / 0.88 / 1.00 | fails both criteria |
+| **Sample splitting, 160 train / 367 test (300 reps)** | 0.003 | 0.000 | 0.59 | 0.93 / 0.95 / 0.96 | valid; power short of 70% |
+| **Sample splitting, 100 train / 427 test (300 reps, S2 only)** | not run | not run | **0.64** | 0.94 (S2) | valid; power short of 70% |
 
-Mean SE (pp) for i-P4: empirical SD of the estimates 3.0 (S1) and 1.5 (S2); unit-level bootstrap 1.0 and 1.2; full-pipeline bootstrap 3.6 and 2.6. So the unit-level bootstrap is too narrow (inflated false positives), and the full-pipeline bootstrap as specified is too wide (SE up to 1.7 times the empirical SD, coverage 1.00, almost no power at a true 4.4 pp gain). Part of the excess is bootstrap duplicates and R = 1 noise, and B = 100 limits p-values to 0.0099 at best. **The primary inference procedure is therefore unresolved.** Candidate fix to simulate before freezing: unit-level bootstrap variance plus a separately estimated anchor-and-selection variance (spread of the estimate across about 20 independent anchor draws and fold assignments), with B = 2,000; accept it only if simulated false-superiority is <= 2.5% in S0 and S1 and power in S2 is >= 70%.
+For sample splitting, "false superior" is measured against the conditional truth (the same frozen policies scored on a 6,000-unit independent panel); coverage is of that conditional truth. The mean SE for i-P4 is 1.8 to 2.2 pp. In S1 the conditional truth for A\* vs P4 varies across training sets (SD 5.4 pp), so a single training set can land anywhere; that is a property of 100 to 160 training units, not of the test. **No candidate met both criteria.** Sample splitting is the only one whose coverage is close to nominal and whose false-positive rate is acceptable, so it is the primary design; its power at a true gain of about 5 pp over P4 is about 0.6. A power target of 70% would need either a larger test set (not available: 527 units in total) or a larger true effect, so the realistic reading is that this test screens for gains of about 5 pp or more over the best label-free design.
 
 Process figure: figures/fig_protocol.py (figures/out/fig_protocol.png and .pdf), drawn in the style of the figures4papers miscellaneous schematics after viewing them.
 
 ## 9. Implementation requirements (done / not done)
-Done: `src/judgedesign/methods/jb.py` (12-cell binary policies, no label at prediction time) and `tests/unit/test_jb.py` (6 tests: tie and missing credit, prediction independent of test labels, P2 balance, greedy ranking, P6 threshold direction and cost cap, inner-CV A\*); `scripts/power_jb.py`; `scripts/sim_jb.py`. Not done: the runner (per-stage and per-backend `--max-calls`, loud failure on invalid output, repeat nonce in the cache key, 20-call smoke), the real-data analysis script, the DIAL-v1 re-run with fixed comparators.
+Done: `src/judgedesign/methods/jb.py` (12-cell binary policies, no label at prediction time) and `tests/unit/test_jb.py` (6 tests: tie and missing credit, prediction independent of test labels, P2 balance, greedy ranking, P6 threshold direction and cost cap, inner-CV A\*); `scripts/power_jb.py`; `scripts/sim_jb.py`, `scripts/sim_jb_vfix.py`, `scripts/sim_jb_split.py`. Not done: the runner (per-stage and per-backend `--max-calls`, loud failure on invalid output, repeat nonce in the cache key, 20-call smoke), the real-data analysis script, the DIAL-v1 re-run with fixed comparators.
 
 ## 10. DIAL-v1 note
 DIAL-v1 chose "best of" comparators on test accuracy. In a 20-split check P4 beat P2 by about 5 pp and P3 and P5 differed by 0.1 pp, so the effect looks small; a re-run with fixed comparators is still required.
@@ -114,8 +127,11 @@ One benchmark and one three-judge panel (one small and local); objective labels 
 ## 12. What changed from v2 (response to the second review)
 Votes are A/B picks, not correctness (label leak fixed); one threshold delta for superiority and futility, evaluated in a fixed order (cannot overlap); full-pipeline bootstrap with nested A\* selection; Holm and intersection-union written out; P6 fallback, missing handling and cost-matched comparator; accuracy-based Stage B gate removed; technical-only amendments and blinding; per-backend ledger and replacement allowance; P2 balance reported, not assumed; repeat stratum limited to descriptive analyses; D1 reports counts and fractions; power text corrected and a full-procedure simulation added.
 
+**Added after the variance-fix simulations:** primary design is a single training set of 100 units with policies frozen and hashed before the 427 test units are run (stages C1 and C2); cross-fitting kept as a descriptive secondary.
+
 ## 13. Open decisions for Nige
 - **D1** Panel and quota: luna + deepseek-flash + Phi-4-mini; which DeepSeek key (environment variable); about 2,600 luna calls on Codex quota.
 - **D3** Size: full (527 units, cap 8,240) or lean (400 units, cap about 6,400).
 - **D4** Diagnostic gate: >= 50 eligible units and lower bound >= 5%, or descriptive only.
 - **D5** A third independent review of this draft before freezing.
+- **D6** Accept sample splitting with about 60% power for a 5 pp gain over the best label-free design (and roughly 25 to 30% for a 3 pp gain, from the fixed-pair approximation), or change the design (a larger panel, or a different effect threshold)?
