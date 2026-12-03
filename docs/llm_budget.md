@@ -49,3 +49,9 @@ C1 finished: 861 attempts (cap 900; luna 281, DeepSeek 300, Qwen 280). Cumulativ
 
 ## C2 partial run 1 stopped (2026-12-03): DeepSeek HTTP 402
 DeepSeek returned HTTP 402 (payment/balance problem on the account; not fixable by the runner). 10 DeepSeek attempts ended as ERROR (counted), 21 transport errors were retried. C2 attempts at the stop: luna 167, DeepSeek 617 (562 final requests done), Qwen 6; backend totals luna 571, DeepSeek 1,052, Qwen 406. Qwen loaded partly on CPU because another session's jobs held about 7.9 GB of the GPU (slow). Continuing luna alone with `--skip 1 2` (code flag added, amended in manifest) until DeepSeek balance and GPU are available.
+
+## PAUSED 2026-12-03 (Nige: pivot for now; DeepSeek needs continued completion)
+JudgeDesign live_1 is paused at C2 (about 1,150 DeepSeek requests, about 1,700 Qwen and the rest of luna outstanding; freeze done, hash 48716f566b68). To resume: top up DeepSeek balance (HTTP 402), free the GPU for Qwen (needs about 6.5 GB), then run `scripts/run_jb.py --live --out artifacts/runs/live_1 --stage C2 --amend "<reason if code changed>"`, then D, `analyse`, `scripts/analyse_secondary.py`. DeepSeek caps left: 3,010 - 1,052 = 1,958 attempts; C2 needs about 1,230 and D about 510. luna and Qwen caps are sufficient. luna alone may still be finishing in the background (`--skip 1 2`).
+
+## 2026-12-03 afternoon: luna alone finished its share; session switched to KPES
+luna C2 (`--skip 1 2`) completed: luna backend total 2,130 attempts. DeepSeek (402) and Qwen (GPU) C2 requests still outstanding; resume per the PAUSED note above.
