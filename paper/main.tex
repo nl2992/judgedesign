@@ -152,7 +152,7 @@ Futility bounds a gain, not a harm, so we also report the lower bounds.
 The sequential-versus-static contrast (P6) is descriptive until its final comparator has been simulated, so it carries no decision label.
 
 \paragraph{Stages and budget.}
-We count calls, not money or latency, although cost differs across a hosted reasoning model, another API and a local 3B model; a cost comparison including labelling and training calls is outside this paper. Calls are logged append-only and resumable, keyed by (stage, unit, cell, repeat nonce), with a hard cap per stage and per backend.
+We count calls, not money or latency (Appendix~\ref{app:cost} gives what we measured and the setup cost in calls), although cost differs across a hosted reasoning model, another API and a local 3B model; a cost comparison including labelling and training calls is outside this paper. Calls are logged append-only and resumable, keyed by (stage, unit, cell, repeat nonce), with a hard cap per stage and per backend.
 Stage A (5 units) and B (25 units) are technical gates on parse rate and availability, with no accuracy criterion.
 Stage C1 completes the 100 training units, after which the policies are frozen and hashed.
 Stage C2 runs the 427 test units.
@@ -185,7 +185,7 @@ A gain near 3 points is detected roughly a quarter to a third of the time, and t
 
 \section{A First Real-Data Test: DIAL-v1}\label{sec:dial}
 Before JudgeBench we ran the same policy family on the DIAL MT-Bench panel \citep{cai2026dial}: 22 judge columns in the released data (the DIAL paper reports 21 LLM judges), two orders, human-majority labels with ties, 100 question-level splits and 150 anchors.
-This test was exploratory and used a different protocol (DIAL-v1), a cluster bootstrap over 80 questions, and 3-way agreement.
+Full details of data, splits, aggregation and comparator selection are in Appendix~\ref{app:dial}. This test was exploratory and used a different protocol (DIAL-v1), a cluster bootstrap over 80 questions, and 3-way agreement.
 At $b=4$ the anchor-selected static design (P3) trailed the label-free consistency rule (P4) by $0.55$ points (interval $-2.02$ to $+0.94$), and sequential routing (P6) exceeded P3 by $0.24$ points (interval $-0.36$ to $+0.84$) while using 2.89 calls instead of 4.
 The best single judge in both orders (P1, two calls) already reached 0.654 against 0.651 for P6 (observed values, no interval computed, and P1's judge was chosen with anchors), so a cheaper static design matched P6 in observed accuracy.
 Neither pre-declared rule was met.

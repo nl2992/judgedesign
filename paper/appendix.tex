@@ -101,3 +101,41 @@ S2 & drift & .93/.94 & .73 & 2.1 \\
 \caption{SYNTHETIC stress tests of the sample-splitting design.}
 \end{table}
 No replicate declared superiority when the conditional truth was non-positive. The cluster bootstrap (resampling item groups) gave coverage within 0.01 of the unit bootstrap in every row. The lowest coverage (0.89, S2 with clusters, versus P4) is about two Monte Carlo standard errors below nominal. Small strata are not simulated separately; they enter through the stratified bootstrap, and the 17 sources have 16 to 116 units.
+
+\section{Cost Accounting}\label{app:cost}
+Equal requested calls do not mean equal cost, so we separate what we measured from what we did not.
+\paragraph{Measured.}
+Of the logged DeepSeek attempts so far (586 with token counts, Stages A to C2 partial), the mean completion length is 3{,}244 tokens and the maximum is the 16{,}000-token limit; these are mostly reasoning tokens, so one \texttt{deepseek-flash} call is far longer than one Qwen or luna call.
+In Stage B (300 requests), 20.9\% of first tries from \texttt{deepseek-flash} returned empty content at the original token limit, which is why the limit was raised.
+The local Qwen2.5-3B-Instruct logit read takes about 4 seconds per call or less on one 8 GB GPU and uses no paid quota.
+\texttt{gpt-6-luna} runs on a quota, not a per-token price, and its token use is not logged.
+\paragraph{Not measured.}
+We did not record prices, latency per call or labelling time, and we do not report a monetary comparison.
+\paragraph{Setup cost in calls.}
+Every anchor-using policy, and the label-free consistency policy P4, needs a training run of all 12 cells on 100 units (1{,}200 calls) plus 60 labels for the anchor policies; the cyclic policy P2 needs neither.
+At deployment, each policy requests $b=4$ cells per item.
+For $N$ deployment items, A$^\ast$ and P4 therefore cost $1{,}200+4N$ calls against $4N$ for P2, so their per-item advantage must repay about 1{,}200 calls: at $N=427$ the overhead is 70\% of $4N$ and at $N=5{,}000$ it is 6\%.
+The experiment itself runs all 12 cells on every test item so that every policy is scored on the same panel; this is an evaluation cost, not a deployment cost.
+\paragraph{P6 comparator.}
+P6's mean calls $c$ is measured on the test items, and the comparator mixes A$^\ast$ at $\lfloor c\rfloor$ and $\lceil c\rceil$ cells with weights fixed by $c$.
+The mixture weights therefore depend on test calls but not on test accuracy, and the policies are not refit.
+Because the final comparator has not been simulated, the contrast stays descriptive and is not used for any decision.
+
+\section{DIAL-v1 Pilot Details}\label{app:dial}
+\paragraph{Data and unit.}
+MT-Bench turn 1 from the DIAL release (Hugging Face revision \texttt{425d3151}, CC-BY-NC-4.0): 1{,}199 records over 80 questions, 22 judge columns each in two display orders, temperature 0, one prompt, no repeats or rubric variants.
+The human label is the majority over annotators in \{A, B, tie\}, with 432 A, 410 B and 357 tie. About 2.3\% of record, judge and order cells are missing and count as a spent call with no vote.
+The independent unit is the question, because records share a question across many model pairs.
+\paragraph{Splits and anchors.}
+There are 100 random question-level 40/40 development and test splits with seeds 0 to 99.
+In each split the anchors are 150 records sampled from the development questions; label-free policies get none; the test half is every record of its 40 questions; nothing is tuned on test.
+\paragraph{Aggregation and intervals.}
+For each question the paired per-record correctness difference between two policies is averaged over the splits in which the question was in the test half; the interval is a cluster bootstrap over the 80 questions (10{,}000 resamples).
+\paragraph{Comparators and rules.}
+The pre-declared rule compared the better of the two anchor policies (P3, P5) with the better of the two label-free policies (P2, P4), \emph{chosen on test accuracy}, which favours whichever rule happens to win on that panel and is the weakness the JudgeBench protocol removes by fixing P2 and P4 in advance.
+The text reports the P3 minus P4 contrast, which is the larger label-free comparator at $b=4$.
+The thresholds were a gain of at least 2 points with a non-negative lower bound for test (i), and a gain of at least 2 points at no more than 0.25 extra calls for test (ii), with Holm correction.
+\paragraph{History.}
+One amendment (A1) was made before any analysis: the sequential threshold rule changed from the smallest to the largest $m$ whose mean anchor calls do not exceed $b$, because calls increase with $m$.
+A 3-split smoke run checked the plumbing and was not used to change anything.
+All artefacts (frozen protocol, hash in the decision log, tables and scripts) are in the project repository and will be included in the archive.
