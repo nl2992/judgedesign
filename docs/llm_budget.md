@@ -55,3 +55,6 @@ JudgeDesign live_1 is paused at C2 (about 1,150 DeepSeek requests, about 1,700 Q
 
 ## 2026-12-03 afternoon: luna alone finished its share; session switched to KPES
 luna C2 (`--skip 1 2`) completed: luna backend total 2,130 attempts. DeepSeek (402) and Qwen (GPU) C2 requests still outstanding; resume per the PAUSED note above.
+
+## 2026-12-04: resume attempt
+DeepSeek C2 retried (--skip 0 2, JD_ALLOW_LIVE=1): HTTP 402 again, run stopped at once (balance not topped up). GPU also busy (7.8 of 8.2 GB used by other processes), so Qwen not attempted. Nothing else changed. Backend attempt totals now per calls.jsonl.
