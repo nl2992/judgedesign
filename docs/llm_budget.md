@@ -58,3 +58,6 @@ luna C2 (`--skip 1 2`) completed: luna backend total 2,130 attempts. DeepSeek (4
 
 ## 2026-12-04: resume attempt
 DeepSeek C2 retried (--skip 0 2, JD_ALLOW_LIVE=1): HTTP 402 again, run stopped at once (balance not topped up). GPU also busy (7.8 of 8.2 GB used by other processes), so Qwen not attempted. Nothing else changed. Backend attempt totals now per calls.jsonl.
+
+## 2026-12-04: Qwen C2 finished
+GPU freed; `--stage C2 --skip 0 1` completed Qwen: 1,708 of 1,708 C2 requests final (process exit 139 segfault at teardown, after all calls were logged). luna C2 complete (1,708). DeepSeek C2: 562 of 1,708 done; account balance still -0.07 USD (unavailable), so remaining 1,146 requests wait for a top-up. Stage D and analyse not started.
